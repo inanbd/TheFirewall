@@ -132,7 +132,9 @@ public partial class PortEditorWindow : Window
         settings.Ports.Add(copy);
         SettingsStore.Normalize(settings);
         var prefix = $"Port '{(string.IsNullOrWhiteSpace(copy.Name) ? copy.Ports : copy.Name)}': ";
-        return SettingsStore.Validate(settings).Select(e => e.Replace(prefix, string.Empty, StringComparison.Ordinal)).ToList();
+        // Only this port's problems: the IP groups are checked on their own page.
+        return SettingsStore.Validate(settings).Where(e => e.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(e => e.Replace(prefix, string.Empty, StringComparison.Ordinal)).ToList();
     }
 
     private void OnAddCountry(object sender, RoutedEventArgs e)

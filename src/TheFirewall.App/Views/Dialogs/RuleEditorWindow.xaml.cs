@@ -95,7 +95,9 @@ public partial class RuleEditorWindow : Window
         var settings = new FirewallSettings { ThreatFeeds = [] };
         settings.IpGroups.AddRange(GroupPicker.AllGroups.Select(g => g.Clone()));
         settings.CustomRules.Add(rule);
-        return SettingsStore.Validate(settings).Select(e => e.Replace($"Firewall rule '{rule.Name}': ", string.Empty, StringComparison.Ordinal)).ToList();
+        // Only this rule's problems: the IP groups are checked on their own page.
+        return SettingsStore.Validate(settings).Where(e => e.StartsWith("Firewall rule ", StringComparison.Ordinal))
+            .Select(e => e.Replace($"Firewall rule '{rule.Name}': ", string.Empty, StringComparison.Ordinal)).ToList();
     }
 
     private void OnBrowse(object sender, RoutedEventArgs e)
