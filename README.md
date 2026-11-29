@@ -33,6 +33,10 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
   see every port programs listen on and whether other computers can reach it. Your whitelist and local network can
   always connect, so closing a port never locks them out.
 - **Custom firewall rules** – allow or block ports, protocols, addresses and programs, inbound or outbound.
+- **Windows Firewall control** – turn Windows Defender Firewall on or off and choose its defaults for each network type,
+  browse, search, edit, turn on/off and delete every rule (Windows' own and other programs' too), switch whole rule
+  groups such as Remote Desktop, and view the firewall log with country flags. Before every change TheFirewall saves
+  a backup of the whole configuration that you can restore with one click.
 - **Whitelist and blacklist** – addresses, CIDR blocks, ranges and wildcards; local networks are never banned by default.
 - **Country blocking** – block selected countries, or allow only the countries you work from, on all or specific ports
   (free DB-IP database, updated monthly). Every address shows its country and flag, and a whole country can be
@@ -94,8 +98,9 @@ If the service ever crashes, Windows restarts it automatically. Double-clicking 
 or starts the Windows service (it no longer runs as an ordinary program; use `--console` for troubleshooting).
 
 Other useful commands: `TheFirewall.Service.exe check` shows whether the service is reachable and whether you may
-change settings, `ports` lists the ports programs listen on and who can reach them, and `export-settings` /
-`import-settings <file>` copy the settings from one server to another.
+change settings, `ports` lists the ports programs listen on and who can reach them, `export-settings` /
+`import-settings <file>` copy the settings from one server to another, and `call <command> [json]` sends any command
+to the service for scripting (for example `call wf.status` or `call wf.backup.create`).
 
 ## How it works
 

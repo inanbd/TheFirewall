@@ -41,6 +41,18 @@ internal static class ScreenshotRunner
                 viewModel.Navigate(page.Key);
                 await SettleAsync();
                 Save(window, Path.Combine(outputDirectory, $"{index++:00}-{page.Key}.png"));
+                if (page is WindowsFirewallViewModel firewall)
+                {
+                    foreach (var (tab, name) in new[] { (1, "rules"), (3, "log") })
+                    {
+                        firewall.SelectedTab = tab;
+                        await SettleAsync();
+                        Save(window, Path.Combine(outputDirectory, $"{index++:00}-{page.Key}-{name}.png"));
+                    }
+
+                    firewall.SelectedTab = 0;
+                }
+
                 if (page.Key == "ports" && FindScrollViewer(window.Content as DependencyObject) is { } scroller)
                 {
                     // The listening ports are further down the page.
@@ -79,6 +91,24 @@ internal static class ScreenshotRunner
                 }, isNew: false)),
                 ("dialog-source", new Views.Dialogs.SourceEditorWindow(services.Client, Core.Configuration.BuiltInSources.Find("custom-logfile")!.Clone(), isBuiltIn: false, isNew: true)),
                 ("dialog-ban", new Views.Dialogs.BanDialog()),
+                ("dialog-windows-rule", new Views.Dialogs.WindowsRuleEditorWindow(new Core.WindowsFirewall.WfRule
+                {
+                    Key = "demo",
+                    Name = "Remote Desktop - User Mode (TCP-In)",
+                    RawName = "@FirewallAPI.dll,-28775",
+                    Group = "Remote Desktop",
+                    RawGroup = "@FirewallAPI.dll,-28752",
+                    Description = "Inbound rule for the Remote Desktop service to allow RDP traffic. [TCP 3389]",
+                    Direction = Core.Configuration.RuleDirection.Inbound,
+                    Action = Core.Configuration.RuleAction.Allow,
+                    Protocol = 6,
+                    LocalPorts = "3389",
+                    RemoteAddresses = "203.0.113.0/24",
+                    Program = @"%SystemRoot%\system32\svchost.exe",
+                    Service = "TermService",
+                    Enabled = true,
+                    Profiles = Core.WindowsFirewall.WfProfile.All,
+                }, duplicate: false, ["Remote Desktop", "File and Printer Sharing", "Core Networking"])),
                 ("dialog-port", new Views.Dialogs.PortEditorWindow(new Core.Configuration.PortRule
                 {
                     Name = "Remote Desktop",

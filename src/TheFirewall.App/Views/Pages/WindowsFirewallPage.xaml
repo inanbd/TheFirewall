@@ -1,0 +1,494 @@
+<UserControl x:Class="TheFirewall.App.Views.Pages.WindowsFirewallPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:TheFirewall.App.ViewModels"
+             xmlns:ctl="clr-namespace:TheFirewall.App.Controls"
+             xmlns:wf="clr-namespace:TheFirewall.Core.WindowsFirewall;assembly=TheFirewall.Core"
+             mc:Ignorable="d" d:DataContext="{d:DesignInstance vm:WindowsFirewallViewModel}">
+  <UserControl.Resources>
+    <!-- One setting row inside a network card: text on the left, control on the right. -->
+    <Style x:Key="ProfileRow" TargetType="Grid">
+      <Setter Property="Margin" Value="0,10,0,0" />
+    </Style>
+
+    <Style x:Key="ActionBadge" TargetType="Border">
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBackgroundBrush}" />
+    </Style>
+  </UserControl.Resources>
+
+  <Grid Margin="32,16,32,16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <StackPanel>
+      <TextBlock Text="Windows Firewall" Style="{StaticResource PageTitle}" />
+      <TextBlock Text="See and change Windows Defender Firewall itself: whether it is on, what it does by default, every rule on this computer, and what it blocks."
+                 Style="{StaticResource PageSubtitle}" />
+    </StackPanel>
+
+    <StackPanel Grid.Row="1" Margin="0,12,0,8">
+      <Border Style="{StaticResource WarningBar}" Visibility="{Binding PolicyWarning, Converter={StaticResource NullToVisibility}}">
+        <TextBlock Text="{Binding PolicyWarning}" Style="{StaticResource Body}" TextWrapping="Wrap" />
+      </Border>
+      <Border Style="{StaticResource InfoBar}" Margin="0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="&#xE777;" Style="{StaticResource Glyph}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" Margin="0,0,10,0" />
+          <TextBlock Grid.Column="1" Style="{StaticResource Body}" TextWrapping="Wrap" VerticalAlignment="Center">
+            <Run Text="Every change below is preceded by an automatic backup of the whole Windows Firewall configuration." />
+            <Run Text="{Binding BackupText, Mode=OneWay}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </TextBlock>
+          <Button Grid.Column="2" Content="Backups…" Margin="12,0,0,0" Command="{Binding SelectBackupsTabCommand}" />
+        </Grid>
+      </Border>
+    </StackPanel>
+
+    <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTab}">
+      <!-- ============================================================ Overview -->
+      <TabItem Header="Overview">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding Profiles}" Margin="0,12,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:WfProfileItem}">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="20,16">
+                  <StackPanel>
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" Margin="0" />
+                          <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Connected now" Style="{StaticResource Caption}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Explanation}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                      </StackPanel>
+                      <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=OneWay}"
+                                Command="{Binding ToggleEnabledCommand}" VerticalAlignment="Center" AutomationProperties.Name="Windows Firewall on or off">
+                        <TextBlock>
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Text" Value="Firewall off" />
+                              <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Enabled}" Value="True">
+                                  <Setter Property="Text" Value="Firewall on" />
+                                  <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </CheckBox>
+                    </Grid>
+
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Incoming connections no rule allows" Style="{StaticResource Body}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <Border Grid.Column="1" Style="{StaticResource SegmentBar}">
+                        <StackPanel Orientation="Horizontal">
+                          <Button Style="{StaticResource SegmentButton}" Content="Block" Tag="{Binding InboundBlock}" Command="{Binding SetInboundCommand}" CommandParameter="Block"
+                                  ToolTip="Recommended: only connections a rule allows get in" />
+                          <Button Style="{StaticResource SegmentButton}" Content="Allow" Tag="{Binding InboundAllow}" Command="{Binding SetInboundCommand}" CommandParameter="Allow" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Outgoing connections no rule blocks" Style="{StaticResource Body}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <Border Grid.Column="1" Style="{StaticResource SegmentBar}">
+                        <StackPanel Orientation="Horizontal">
+                          <Button Style="{StaticResource SegmentButton}" Content="Allow" Tag="{Binding OutboundAllow}" Command="{Binding SetOutboundCommand}" CommandParameter="Allow"
+                                  ToolTip="Windows' default: programs may connect out unless a rule blocks them" />
+                          <Button Style="{StaticResource SegmentButton}" Content="Block" Tag="{Binding OutboundBlock}" Command="{Binding SetOutboundCommand}" CommandParameter="Block" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Text="Block all incoming connections" Style="{StaticResource Body}" />
+                        <TextBlock Text="Even connections a rule allows, such as Remote Desktop." Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BlockAllInbound, Mode=OneWay}"
+                                Command="{Binding ToggleBlockAllCommand}" VerticalAlignment="Center" AutomationProperties.Name="Block all incoming connections" />
+                    </Grid>
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Tell me when Windows Firewall blocks a new program" Style="{StaticResource Body}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Notifications, Mode=OneWay}"
+                                Command="{Binding ToggleNotificationsCommand}" VerticalAlignment="Center" AutomationProperties.Name="Notifications" />
+                    </Grid>
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Log dropped connections" Style="{StaticResource Body}" VerticalAlignment="Center" />
+                      <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LogDropped, Mode=OneWay}"
+                                Command="{Binding ToggleLogDroppedCommand}" VerticalAlignment="Center" AutomationProperties.Name="Log dropped connections" />
+                    </Grid>
+                    <Grid Style="{StaticResource ProfileRow}">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Log allowed connections" Style="{StaticResource Body}" VerticalAlignment="Center" />
+                      <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}" IsChecked="{Binding LogAllowed, Mode=OneWay}"
+                                Command="{Binding ToggleLogAllowedCommand}" VerticalAlignment="Center" AutomationProperties.Name="Log allowed connections" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- ============================================================ Rules -->
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock>
+            <Run Text="Rules" /> <Run Text="{Binding Rules.Count, Mode=OneWay, StringFormat=({0:N0})}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </TextBlock>
+        </TabItem.Header>
+        <Grid Margin="0,12,0,0">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="3*" MaxWidth="300" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" MinWidth="8" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid MinWidth="140">
+              <TextBox x:Name="RuleSearchBox" Text="{Binding RuleSearch, UpdateSourceTrigger=PropertyChanged, Delay=250}" VerticalContentAlignment="Center" />
+              <TextBlock Text="Search name, program, port, address…" IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         Style="{StaticResource Caption}" Visibility="{Binding Text, ElementName=RuleSearchBox, Converter={StaticResource EmptyToVisible}}" />
+            </Grid>
+            <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="170" ItemsSource="{Binding RuleFilters}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                      SelectedValue="{Binding RuleFilter}" AutomationProperties.Name="Show" />
+            <Button Grid.Column="3" Style="{DynamicResource AccentButtonStyle}" Command="{Binding NewRuleCommand}">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="14" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                <TextBlock Text="New rule" Margin="8,0,0,0" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,10">
+            <Button Content="Turn on" Command="{Binding EnableSelectedCommand}" CommandParameter="{Binding SelectedItems, ElementName=RulesGrid}" />
+            <Button Content="Turn off" Margin="8,0,0,0" Command="{Binding DisableSelectedCommand}" CommandParameter="{Binding SelectedItems, ElementName=RulesGrid}" />
+            <Button Margin="8,0,0,0" Style="{StaticResource SubtleButton}" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                    Command="{Binding DeleteSelectedCommand}" CommandParameter="{Binding SelectedItems, ElementName=RulesGrid}">
+              <TextBlock Text="Delete…" />
+            </Button>
+            <TextBlock Text="{Binding RuleCountText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="16,0,0,0" />
+          </StackPanel>
+          <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4" Margin="0">
+            <DataGrid x:Name="RulesGrid" Style="{StaticResource ListGrid}" ItemsSource="{Binding RulesView}">
+              <DataGrid.InputBindings>
+                <MouseBinding Gesture="LeftDoubleClick" Command="{Binding EditCommand}" CommandParameter="{Binding SelectedItem, ElementName=RulesGrid}" />
+              </DataGrid.InputBindings>
+              <DataGrid.ContextMenu>
+                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                  <MenuItem Header="Edit…" Command="{Binding EditCommand}" CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                  <MenuItem Header="Duplicate…" Command="{Binding DuplicateCommand}" CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                  <Separator />
+                  <MenuItem Header="Turn on" Command="{Binding EnableSelectedCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                  <MenuItem Header="Turn off" Command="{Binding DisableSelectedCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                  <Separator />
+                  <MenuItem Header="Delete…" Command="{Binding DeleteSelectedCommand}" CommandParameter="{Binding PlacementTarget.SelectedItems, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="On" Width="64" MinWidth="64" SortMemberPath="Enabled">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled, Mode=OneWay}" VerticalAlignment="Center" Margin="4,0,0,0"
+                                Command="{Binding DataContext.ToggleCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}" CommandParameter="{Binding}"
+                                ToolTip="Turn this rule on or off" AutomationProperties.Name="Rule on or off" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Name" Width="2*" MinWidth="200" SortMemberPath="Name">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <StackPanel VerticalAlignment="Center" ToolTip="{Binding ToolTip}" Margin="0,3">
+                        <StackPanel Orientation="Horizontal">
+                          <Border Style="{StaticResource Pill}" Padding="6,0" Margin="0,0,6,0" Visibility="{Binding IsTheFirewall, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="TheFirewall" FontSize="11" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                          </Border>
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Group}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding Group, Converter={StaticResource NullToVisibility}}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Dir." Binding="{Binding DirectionText}" Width="48" MinWidth="48" />
+                <DataGridTemplateColumn Header="Action" Width="70" MinWidth="70" SortMemberPath="ActionText">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <Border>
+                        <Border.Style>
+                          <Style TargetType="Border" BasedOn="{StaticResource ActionBadge}">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsAllow}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBackgroundBrush}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding ActionText}" FontSize="12" FontWeight="SemiBold">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAllow}" Value="True">
+                                  <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Border>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Program" Binding="{Binding ProgramText}" Width="*" MinWidth="120" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Protocol / port" Binding="{Binding ProtocolText}" Width="110" MinWidth="110" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Remote" Binding="{Binding RemoteText}" Width="110" MinWidth="110" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Networks" Binding="{Binding ProfilesText}" Width="90" MinWidth="90" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <!-- ============================================================ Groups -->
+      <TabItem>
+        <TabItem.Header>
+          <TextBlock>
+            <Run Text="Groups" /> <Run Text="{Binding Groups.Count, Mode=OneWay, StringFormat=({0:N0})}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </TextBlock>
+        </TabItem.Header>
+        <Grid Margin="0,12,0,0">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Grid HorizontalAlignment="Left" Width="300" Margin="0,0,0,10">
+            <TextBox x:Name="GroupSearchBox" Text="{Binding GroupSearch, UpdateSourceTrigger=PropertyChanged, Delay=200}" VerticalContentAlignment="Center" />
+            <TextBlock Text="Search groups…" IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Style="{StaticResource Caption}"
+                       Visibility="{Binding Text, ElementName=GroupSearchBox, Converter={StaticResource EmptyToVisible}}" />
+          </Grid>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding GroupsView}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:WfGroupItem}">
+                  <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding CountText}" Style="{StaticResource Caption}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Turn all on" Command="{Binding TurnOnCommand}" IsEnabled="{Binding AllOn, Converter={StaticResource InverseBoolean}}" />
+                        <Button Content="Turn all off" Margin="8,0,0,0" Command="{Binding TurnOffCommand}" IsEnabled="{Binding AllOff, Converter={StaticResource InverseBoolean}}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </TabItem>
+
+      <!-- ============================================================ Log -->
+      <TabItem Header="Log">
+        <Grid Margin="0,12,0,0">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Border Style="{StaticResource InfoBar}" Margin="0,0,0,10">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding LogStatus}" Style="{StaticResource Body}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Content="Turn on logging" Margin="12,0,0,0" Style="{DynamicResource AccentButtonStyle}" Command="{Binding TurnOnLoggingCommand}"
+                      Visibility="{Binding IsLogging, Converter={StaticResource InverseBoolToVisibility}}" />
+            </Grid>
+          </Border>
+          <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="3*" MaxWidth="300" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid>
+              <TextBox x:Name="LogSearchBox" Text="{Binding LogSearch, UpdateSourceTrigger=PropertyChanged, Delay=250}" VerticalContentAlignment="Center" />
+              <TextBlock Text="Search address, port, country…" IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         Style="{StaticResource Caption}" Visibility="{Binding Text, ElementName=LogSearchBox, Converter={StaticResource EmptyToVisible}}" />
+            </Grid>
+            <ComboBox Grid.Column="1" Margin="8,0,0,0" MinWidth="140" ItemsSource="{Binding LogFilters}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                      SelectedValue="{Binding LogFilter}" AutomationProperties.Name="Show" />
+            <Button Grid.Column="3" Command="{Binding RefreshLogCommand}">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE72C;" Style="{StaticResource Glyph}" FontSize="14" />
+                <TextBlock Text="Refresh" Margin="8,0,0,0" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4" Margin="0">
+            <DataGrid x:Name="LogGrid" Style="{StaticResource ListGrid}" ItemsSource="{Binding LogView}" SelectionMode="Single">
+              <DataGrid.InputBindings>
+                <MouseBinding Gesture="LeftDoubleClick" Command="{Binding ShowAddressCommand}" CommandParameter="{Binding SelectedItem, ElementName=LogGrid}" />
+              </DataGrid.InputBindings>
+              <DataGrid.ContextMenu>
+                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                  <MenuItem Header="Show address details" Command="{Binding ShowAddressCommand}"
+                            CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                  <MenuItem Header="Ban this address" Command="{Binding BanCommand}"
+                            CommandParameter="{Binding PlacementTarget.SelectedItem, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Time" Binding="{Binding Time, StringFormat='{}{0:MMM d HH:mm:ss}'}" Width="120" MinWidth="120" />
+                <DataGridTemplateColumn Header="Action" Width="76" MinWidth="76" SortMemberPath="Action">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding Action}" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="12">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Action}" Value="DROP">
+                                <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Dir." Binding="{Binding Direction}" Width="78" MinWidth="78" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Protocol" Binding="{Binding Protocol}" Width="72" MinWidth="72" />
+                <DataGridTemplateColumn Header="Remote address" Width="2*" MinWidth="170" SortMemberPath="RemoteAddress">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate DataType="{x:Type wf:WfLogEntry}">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding Country, Converter={StaticResource CountryName}}">
+                        <ctl:CountryFlag Code="{Binding Country}" Margin="0,0,8,0" />
+                        <TextBlock Text="{Binding RemoteAddress}" Style="{StaticResource Mono}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Port" Binding="{Binding DestinationPort}" Width="70" MinWidth="70" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="From port" Binding="{Binding SourcePort}" Width="80" MinWidth="80" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Process" Binding="{Binding ProcessId}" Width="*" MinWidth="70" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <!-- ============================================================ Backups -->
+      <TabItem Header="Backups">
+        <Grid Margin="0,12,0,0">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Grid Margin="0,0,0,12">
+            <TextBlock Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,0,160,0"
+                       Text="TheFirewall saves the whole Windows Firewall configuration (every rule and setting) before it changes anything here, at most once every 5 minutes, and keeps the last 30 backups. Restoring a backup puts everything back as it was." />
+            <Button HorizontalAlignment="Right" VerticalAlignment="Top" Command="{Binding BackUpNowCommand}">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE74E;" Style="{StaticResource Glyph}" FontSize="14" />
+                <TextBlock Text="Back up now" Margin="8,0,0,0" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Backups}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type wf:WfBackupInfo}">
+                  <Border Style="{StaticResource SettingRow}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Body}">
+                          <Run Text="{Binding CreatedUtc, Converter={StaticResource LocalTime}, ConverterParameter=g, Mode=OneWay}" FontWeight="SemiBold" />
+                          <Run Text="{Binding CreatedUtc, Converter={StaticResource RelativeTime}, Mode=OneWay}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </TextBlock>
+                        <TextBlock Text="{Binding Reason}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource TextFillColorTertiaryBrush}">
+                          <Run Text="{Binding FileName, Mode=OneWay}" />
+                          <Run Text="{Binding SizeBytes, Mode=OneWay, StringFormat='· {0:N0} bytes'}" />
+                        </TextBlock>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Restore…" Command="{Binding DataContext.RestoreCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+                        <Button Style="{StaticResource SubtleButton}" Margin="8,0,0,0" ToolTip="Delete this backup" AutomationProperties.Name="Delete backup"
+                                Command="{Binding DataContext.DeleteBackupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                          <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" FontSize="14" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</UserControl>
