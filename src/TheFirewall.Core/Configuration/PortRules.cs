@@ -112,6 +112,9 @@ public sealed class PortRule
     /// <summary>For <see cref="PortAccess.Restricted"/>: country codes whose addresses may connect.</summary>
     public List<string> AllowedCountries { get; set; } = [];
 
+    /// <summary>For <see cref="PortAccess.Restricted"/>: IP groups (ids) whose addresses may connect.</summary>
+    public List<string> AllowedGroups { get; set; } = [];
+
     public PortSchedule Schedule { get; set; } = new();
 
     /// <summary>When set and in the future, the port is open to everyone until then, whatever the other settings say.</summary>
@@ -121,6 +124,7 @@ public sealed class PortRule
     {
         var copy = (PortRule)MemberwiseClone();
         copy.AllowedCountries = [.. AllowedCountries];
+        copy.AllowedGroups = [.. AllowedGroups];
         copy.Schedule = Schedule.Clone();
         return copy;
     }

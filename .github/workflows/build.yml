@@ -350,6 +350,42 @@ jobs:
               Remove-NetFirewallRule -DisplayName 'TF CI twin', 'TF CI new', 'TF CI grouped 1', 'TF CI grouped 2' -ErrorAction SilentlyContinue
             }
 
+            Write-Host '3f. IP groups: a port restricted to a group gets its addresses and host names; a whitelisted group is never banned.'
+            $groupFile = Join-Path $env:RUNNER_TEMP 'groups-settings.json'
+            function Set-CiGroups([string]$groups, [string]$ports, [string]$whitelistGroups) {
+              & $svc export-settings $groupFile | Out-Null
+              $node = [System.Text.Json.Nodes.JsonNode]::Parse((Get-Content $groupFile -Raw))
+              $node['ipGroups'] = [System.Text.Json.Nodes.JsonNode]::Parse($groups)
+              $node['ports'] = [System.Text.Json.Nodes.JsonNode]::Parse($ports)
+              $node['whitelistGroups'] = [System.Text.Json.Nodes.JsonNode]::Parse($whitelistGroups)
+              Set-Content $groupFile $node.ToJsonString() -Encoding utf8
+              & $svc import-settings $groupFile
+              if ($LASTEXITCODE -ne 0) { throw "import-settings failed ($LASTEXITCODE)" }
+            }
+            try {
+              Set-CiGroups '[{"id":"cigroup","name":"CI group","entries":[{"name":"Cloudflare DNS","value":"one.one.one.one"},{"name":"Docs","value":"198.51.100.0/24"}]}]' `
+                           '[{"id":"cigroup","name":"CI port","protocol":"Tcp","ports":"45679","access":"Restricted","allowedGroups":["cigroup"]}]' '["cigroup"]'
+              $deadline = (Get-Date).AddSeconds(60)
+              do {
+                Start-Sleep -Seconds 2
+                $allowed = "$((Get-NetFirewallRule -DisplayName 'TheFirewall_Port_cigroup_Tcp_Allow_*' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter).RemoteAddress)"
+              } until (($allowed -match '1\.1\.1\.1') -or (Get-Date) -gt $deadline)
+              Write-Host "   allowed on the group's port: $allowed"
+              & $svc call ipgroups.hosts | Write-Host
+              if ($allowed -notmatch '198\.51\.100\.0') { throw "The group's CIDR block is not allowed: $allowed" }
+              if ($allowed -notmatch '1\.1\.1\.1') { throw "The group's host name was not looked up and allowed: $allowed" }
+
+              $banFile = Join-Path $env:RUNNER_TEMP 'ban.json'
+              Set-Content $banFile '{"ipAddress":"198.51.100.9","reason":"CI"}' -Encoding utf8
+              $banOut = & $svc call ban "@$banFile" 2>&1 | Out-String
+              Write-Host "   banning a whitelisted group address: $($banOut.Trim()) (exit code $LASTEXITCODE)"
+              if ($LASTEXITCODE -eq 0) { throw 'An address in a whitelisted IP group was banned.' }
+            }
+            finally {
+              Set-CiGroups '[]' '[]' '[]'
+            }
+            if (Get-NetFirewallRule -DisplayName 'TheFirewall_Port_cigroup_*' -ErrorAction SilentlyContinue) { throw "The group port's rules were left behind." }
+
             Write-Host '4. Uninstalling removes the service and its firewall rules.'
             & $svc uninstall
             if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }

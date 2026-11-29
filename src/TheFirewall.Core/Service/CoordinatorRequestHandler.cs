@@ -58,6 +58,12 @@ public sealed class CoordinatorRequestHandler(FirewallCoordinator coordinator) :
             case IpcCommands.ListeningPorts:
                 return await Task.Run(coordinator.GetListeningPorts, cancellationToken).ConfigureAwait(false);
 
+            case IpcCommands.IpGroupHosts:
+                return coordinator.GetHostNames();
+
+            case IpcCommands.IpGroupExpand:
+                return coordinator.ExpandIpGroups(Require<IpGroupExpandRequest>(payload));
+
             // ---- Windows Firewall itself
             case IpcCommands.WfStatus:
                 return await Task.Run(() => coordinator.Wf.GetStatus(), cancellationToken).ConfigureAwait(false);

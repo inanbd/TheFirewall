@@ -45,8 +45,10 @@ public sealed class BanEngine
         this.logger = logger;
         this.time = time ?? TimeProvider.System;
         this.countryLookup = countryLookup ?? (_ => null);
-        context = new PolicyContext(settings);
+        context = new PolicyContext(settings, null, this.countryLookup);
     }
+
+    private IpGroupExpansion? whitelistGroups;
 
     /// <summary>Raised for every new activity entry (after it has been stored).</summary>
     public event Action<ActivityEntry>? ActivityAdded;
@@ -70,7 +72,15 @@ public sealed class BanEngine
 
     public void UpdateSettings(FirewallSettings settings)
     {
-        context = new PolicyContext(settings);
+        context = new PolicyContext(settings, whitelistGroups, countryLookup);
+        ReleaseWhitelistedBans();
+    }
+
+    /// <summary>Addresses and countries of the IP groups on the whitelist (they change when a host name's address changes).</summary>
+    public void SetWhitelistGroups(IpGroupExpansion groups)
+    {
+        whitelistGroups = groups;
+        context = new PolicyContext(context.Settings, groups, countryLookup);
         ReleaseWhitelistedBans();
     }
 
@@ -655,7 +665,7 @@ public sealed class BanEngine
     private void ReleaseWhitelistedBans()
     {
         var ctx = context;
-        if (ctx.Whitelist.Count == 0 && ctx.WhitelistRegex is null)
+        if (ctx.Whitelist.Count == 0 && ctx.WhitelistRegex is null && ctx.WhitelistCountries.Count == 0)
         {
             return;
         }

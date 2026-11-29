@@ -207,7 +207,7 @@ public class PortRuleTests
         var errors = SettingsStore.Validate(settings);
         Assert.Contains(errors, e => e.Contains("a name is required", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.Contains("'99999' is not a valid port", StringComparison.Ordinal));
-        Assert.Contains(errors, e => e.Contains("'Restricted': add at least one address or country", StringComparison.Ordinal));
+        Assert.Contains(errors, e => e.Contains("'Restricted': add at least one address, country or IP group", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.Contains("'Scheduled': schedule times", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.Contains("'Scheduled': choose at least one day", StringComparison.Ordinal));
         Assert.DoesNotContain(errors, e => e.Contains("'Fine'", StringComparison.Ordinal));

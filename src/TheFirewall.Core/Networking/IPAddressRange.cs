@@ -86,6 +86,55 @@ public readonly record struct IPAddressRange : IComparable<IPAddressRange>
         return new IPAddressRange(network.AddressFamily, start, start + hostMask);
     }
 
+    /// <summary>Binary search in a list produced by <see cref="Merge"/> (sorted, non-overlapping).</summary>
+    public static bool MergedContains(IReadOnlyList<IPAddressRange> merged, IPAddress address)
+    {
+        address = IPUtility.Normalize(address);
+        var family = address.AddressFamily;
+        var value = ToNumber(address);
+        int low = 0, high = merged.Count - 1;
+        while (low <= high)
+        {
+            int mid = (low + high) / 2;
+            var range = merged[mid];
+            int c = range.Family.CompareTo(family);
+            if (c == 0)
+            {
+                if (value < range.Start)
+                {
+                    c = 1;
+                }
+                else if (value > range.End)
+                {
+                    c = -1;
+                }
+                else
+                {
+                    return true;
+                }
+            }
+
+            if (c < 0)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid - 1;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A range holding just one address.</summary>
+    public static IPAddressRange Single(IPAddress address)
+    {
+        address = IPUtility.Normalize(address);
+        var number = ToNumber(address);
+        return new IPAddressRange(address.AddressFamily, number, number);
+    }
+
     public static IPAddressRange Parse(string text) =>
         TryParse(text, out var range) ? range : throw new FormatException($"'{text}' is not a valid IP address, CIDR block or range.");
 

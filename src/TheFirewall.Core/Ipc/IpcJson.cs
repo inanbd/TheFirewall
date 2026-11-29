@@ -86,6 +86,8 @@ public static class IpcCommands
     public const string RefreshFeeds = "feeds.refresh";
     public const string SyncFirewall = "firewall.sync";
     public const string ListeningPorts = "ports.listening";
+    public const string IpGroupHosts = "ipgroups.hosts";
+    public const string IpGroupExpand = "ipgroups.expand";
     public const string WfStatus = "wf.status";
     public const string WfRules = "wf.rules";
     public const string WfLog = "wf.log";

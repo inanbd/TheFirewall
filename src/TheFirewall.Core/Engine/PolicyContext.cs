@@ -9,12 +9,18 @@ namespace TheFirewall.Core.Engine;
 /// <summary>Pre-computed lookups derived from the settings (whitelist ranges, compiled regexes, user name sets).</summary>
 public sealed class PolicyContext
 {
-    public PolicyContext(FirewallSettings settings)
+    /// <param name="settings">The settings.</param>
+    /// <param name="whitelistGroups">Addresses and countries of the IP groups on the whitelist.</param>
+    /// <param name="countryLookup">Country of an address, to check whitelisted countries.</param>
+    public PolicyContext(FirewallSettings settings, IpGroupExpansion? whitelistGroups = null, Func<string, string?>? countryLookup = null)
     {
         Settings = settings;
         Whitelist = IPAddressRange.Merge(settings.Whitelist
             .Select(w => IPAddressRange.TryParse(w.Value, out var r) ? (IPAddressRange?)r : null)
-            .Where(r => r is not null).Select(r => r!.Value));
+            .Where(r => r is not null).Select(r => r!.Value)
+            .Concat(whitelistGroups?.Ranges ?? []));
+        WhitelistCountries = whitelistGroups?.Countries ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        this.countryLookup = countryLookup;
         Blacklist = IPAddressRange.Merge(settings.Blacklist
             .Select(w => IPAddressRange.TryParse(w.Value, out var r) ? (IPAddressRange?)r : null)
             .Where(r => r is not null).Select(r => r!.Value));
@@ -29,6 +35,11 @@ public sealed class PolicyContext
 
     public IReadOnlyList<IPAddressRange> Whitelist { get; }
 
+    /// <summary>Countries of whitelisted IP groups: addresses there are never banned.</summary>
+    public IReadOnlySet<string> WhitelistCountries { get; }
+
+    private readonly Func<string, string?>? countryLookup;
+
     public IReadOnlyList<IPAddressRange> Blacklist { get; }
 
     public Regex? WhitelistRegex { get; }
@@ -41,12 +52,14 @@ public sealed class PolicyContext
 
     public bool IsWhitelisted(IPAddress address, string text)
     {
-        foreach (var range in Whitelist)
+        if (IPAddressRange.MergedContains(Whitelist, address))
         {
-            if (range.Contains(address))
-            {
-                return true;
-            }
+            return true;
+        }
+
+        if (WhitelistCountries.Count > 0 && countryLookup?.Invoke(text) is { } country && WhitelistCountries.Contains(country))
+        {
+            return true;
         }
 
         return SafeIsMatch(WhitelistRegex, text);

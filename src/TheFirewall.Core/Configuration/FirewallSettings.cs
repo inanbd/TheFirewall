@@ -19,6 +19,9 @@ public sealed class FirewallSettings
     /// <summary>Addresses that are never banned.</summary>
     public List<AddressEntry> Whitelist { get; set; } = [];
 
+    /// <summary>IP groups (ids) whose addresses are never banned, like whitelist entries.</summary>
+    public List<string> WhitelistGroups { get; set; } = [];
+
     /// <summary>Optional regular expression; matching IP addresses are never banned.</summary>
     public string WhitelistRegex { get; set; } = string.Empty;
 
@@ -29,6 +32,9 @@ public sealed class FirewallSettings
     public string BlacklistRegex { get; set; } = string.Empty;
 
     public List<CustomFirewallRule> CustomRules { get; set; } = [];
+
+    /// <summary>Named, reusable groups of addresses, host names and countries.</summary>
+    public List<IpGroup> IpGroups { get; set; } = [];
 
     /// <summary>Ports managed on the Ports page: open, closed, or open to some addresses, optionally on a schedule.</summary>
     public List<PortRule> Ports { get; set; } = [];
@@ -174,7 +180,15 @@ public sealed class CustomFirewallRule
 
     public RuleProfiles Profiles { get; set; } = RuleProfiles.All;
 
-    public CustomFirewallRule Clone() => (CustomFirewallRule)MemberwiseClone();
+    /// <summary>IP groups (ids) whose addresses are added to <see cref="RemoteAddresses"/>.</summary>
+    public List<string> RemoteGroups { get; set; } = [];
+
+    public CustomFirewallRule Clone()
+    {
+        var copy = (CustomFirewallRule)MemberwiseClone();
+        copy.RemoteGroups = [.. RemoteGroups];
+        return copy;
+    }
 }
 
 public sealed class SourceOverride

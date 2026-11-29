@@ -193,3 +193,20 @@ public sealed class ImportBansRequest
 {
     public List<IPRecord> Bans { get; set; } = [];
 }
+
+public sealed class IpGroupExpandRequest
+{
+    public List<string> GroupIds { get; set; } = [];
+}
+
+/// <summary>The current addresses of some IP groups (address strings as Windows Firewall writes them).</summary>
+public sealed class IpGroupAddresses
+{
+    public List<string> Addresses { get; set; } = [];
+
+    /// <summary>Host names that could not be looked up yet and are therefore missing.</summary>
+    public List<string> UnresolvedHosts { get; set; } = [];
+
+    /// <summary>True when the groups contain countries but the country database is not available.</summary>
+    public bool CountriesMissing { get; set; }
+}

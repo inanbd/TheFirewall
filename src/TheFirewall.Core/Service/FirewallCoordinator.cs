@@ -56,6 +56,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
     private Dictionary<string, List<string>>? lastBanChunks;
     private (string Key, List<IPAddressRange> Ranges)? countryCache;
     private readonly Dictionary<string, List<IPAddressRange>> portCountryCache = new(StringComparer.Ordinal);
+    private HostNameResolver? hosts;
     private string? lastPortStateKey;
     private int ruleCount;
     private int blockedEntries;
@@ -122,6 +123,8 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         synchronizer = new FirewallSynchronizer(backend, db, loggerFactory.CreateLogger<FirewallSynchronizer>());
         feeds = new ThreatFeedService(paths.FeedsDirectory, http, loggerFactory.CreateLogger<ThreatFeedService>(), time);
         feeds.LoadCache(settings.ThreatFeeds);
+        hosts = new HostNameResolver(Path.Combine(paths.DataDirectory, "hostnames.json"), loggerFactory.CreateLogger<HostNameResolver>(), time);
+        ApplyWhitelistGroups();
 
         engine.ActivityAdded += entry => ActivityPublished?.Invoke(entry);
         engine.ActivityUpdated += entry => ActivityChanged?.Invoke(entry);
@@ -173,6 +176,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         loops.Add(Task.Run(() => ProcessEventsAsync(token), CancellationToken.None));
         loops.Add(Task.Run(() => CycleLoopAsync(token), CancellationToken.None));
         loops.Add(Task.Run(() => MaintenanceLoopAsync(token), CancellationToken.None));
+        loops.Add(Task.Run(() => HostNameLoopAsync(token), CancellationToken.None));
 
         engine.Log(ActivityType.Info, $"TheFirewall service {Version} started.");
         logger.LogInformation("TheFirewall {Version} started; data directory {Directory}", Version, paths.DataDirectory);
@@ -247,7 +251,15 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             status.Warnings.Add("Country blocking is on, but the country database has not been downloaded yet.");
         }
 
-        if (geo is null && s.Ports.Any(PortNeedsCountries))
+        if (hosts is not null)
+        {
+            foreach (var host in IpGroups.HostNames(s).Where(h => hosts.Lookup(h) is null))
+            {
+                status.Warnings.Add($"The host name {host} in an IP group has not been found yet, so it is left out until it can be looked up.");
+            }
+        }
+
+        if (geo is null && (s.Ports.Any(PortNeedsCountries) || s.IpGroups.Any(g => g.Countries.Count > 0)))
         {
             status.Warnings.Add("Some ports allow only certain countries, but the country database has not been downloaded yet, so those ports are open to everyone for now.");
         }
@@ -467,7 +479,14 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             settingsStore.Save(newSettings);
             settings = newSettings;
             Engine.UpdateSettings(newSettings);
+            ApplyWhitelistGroups();
             ConfigureMonitors();
+            var newHosts = IpGroups.HostNames(newSettings).Except(IpGroups.HostNames(previous), StringComparer.OrdinalIgnoreCase).Any();
+            if (newHosts)
+            {
+                // Look new host names up right away instead of waiting for the next round.
+                _ = Task.Run(() => RefreshHostNamesAsync(shutdown.Token), CancellationToken.None);
+            }
 
             var oldPrefix = FirewallPlanner.SanitizePrefix(previous.General.FirewallRulePrefix);
             var newPrefix = FirewallPlanner.SanitizePrefix(newSettings.General.FirewallRulePrefix);
@@ -585,6 +604,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
                 Now = now,
                 TimeZone = time.LocalTimeZone,
                 CountryRangeLookup = GetPortCountryRanges,
+                HostLookup = hosts is null ? null : hosts.Lookup,
             });
             lastPortStateKey = PortPolicy.StateKey(s.Ports, now, time.LocalTimeZone);
 
@@ -754,6 +774,82 @@ public sealed class FirewallCoordinator : IAsyncDisposable
     }
 
     private static bool PortNeedsCountries(PortRule port) => port.Access == PortAccess.Restricted && port.AllowedCountries.Count > 0;
+
+    /// <summary>Tells the ban engine which addresses and countries the whitelisted IP groups stand for right now.</summary>
+    private void ApplyWhitelistGroups() =>
+        engine?.SetWhitelistGroups(IpGroups.Expand(IpGroups.Find(settings, settings.WhitelistGroups), hosts is null ? null : hosts.Lookup));
+
+    /// <summary>Looks up the host names in IP groups; rewrites the rules when an address changed.</summary>
+    private async Task RefreshHostNamesAsync(CancellationToken token)
+    {
+        var resolver = hosts;
+        if (resolver is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await resolver.RefreshAsync(IpGroups.HostNames(settings), token).ConfigureAwait(false))
+            {
+                ApplyWhitelistGroups();
+                await SyncFirewallAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to look up the host names in IP groups");
+        }
+    }
+
+    private async Task HostNameLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            await RefreshHostNamesAsync(token).ConfigureAwait(false);
+            try
+            {
+                await Task.Delay(TimeSpan.FromMinutes(5), time, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Last lookups of the host names used in IP groups.</summary>
+    public List<HostNameState> GetHostNames() => hosts?.GetStates(IpGroups.HostNames(settings)) ?? [];
+
+    /// <summary>The addresses of IP groups right now, for writing them into a Windows Firewall rule.</summary>
+    public IpGroupAddresses ExpandIpGroups(IpGroupExpandRequest request)
+    {
+        var s = settings;
+        var expansion = IpGroups.Expand(IpGroups.Find(s, request.GroupIds), hosts is null ? null : hosts.Lookup);
+        var ranges = new List<IPAddressRange>(expansion.Ranges);
+        bool countriesMissing = false;
+        if (expansion.Countries.Count > 0)
+        {
+            if (GetPortCountryRanges(expansion.Countries) is { } countryRanges)
+            {
+                ranges.AddRange(countryRanges);
+            }
+            else
+            {
+                countriesMissing = true;
+            }
+        }
+
+        return new IpGroupAddresses
+        {
+            Addresses = [.. IPAddressRange.Merge(ranges).Select(r => r.ToFirewallString())],
+            UnresolvedHosts = expansion.UnresolvedHosts,
+            CountriesMissing = countriesMissing,
+        };
+    }
 
     /// <summary>Address ranges of the countries a port allows (cached per country list and database edition).</summary>
     private List<IPAddressRange>? GetPortCountryRanges(IReadOnlyCollection<string> codes)

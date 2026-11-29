@@ -28,6 +28,9 @@ public sealed class FirewallPlanInput
 
     /// <summary>Merged address ranges of the given countries; null when the country database is not available.</summary>
     public Func<IReadOnlyCollection<string>, IReadOnlyList<IPAddressRange>?>? CountryRangeLookup { get; init; }
+
+    /// <summary>Last known addresses of a host name used in an IP group; null when unknown.</summary>
+    public Func<string, IReadOnlyList<System.Net.IPAddress>?>? HostLookup { get; init; }
 }
 
 public sealed class FirewallPlan
@@ -52,8 +55,16 @@ public static class FirewallPlanner
         var plan = new FirewallPlan();
         bool active = settings.ProtectionEnabled;
 
+        // The whitelist: its own entries plus the IP groups put on it (with their countries when the database is available).
+        var whitelistGroups = IpGroups.Expand(IpGroups.Find(settings, settings.WhitelistGroups), input.HostLookup);
         var whitelist = settings.Whitelist.Select(w => IPAddressRange.TryParse(w.Value, out var r) ? (IPAddressRange?)r : null)
-            .Where(r => r is not null).Select(r => r!.Value).ToList();
+            .Where(r => r is not null).Select(r => r!.Value).Concat(whitelistGroups.Ranges).ToList();
+        if (whitelistGroups.Countries.Count > 0 && input.CountryRangeLookup?.Invoke(whitelistGroups.Countries) is { } whitelistCountries)
+        {
+            whitelist.AddRange(whitelistCountries);
+        }
+
+        whitelist = IPAddressRange.Merge(whitelist);
         var protectedRanges = new List<IPAddressRange>(whitelist);
         if (!settings.BanPolicy.ProcessInternalAddresses)
         {
@@ -65,7 +76,7 @@ public static class FirewallPlanner
         foreach (var ip in input.BannedAddresses)
         {
             var normalized = IPUtility.NormalizeText(ip);
-            if (normalized is not null && !whitelist.Any(w => w.Contains(System.Net.IPAddress.Parse(normalized))))
+            if (normalized is not null && !IPAddressRange.MergedContains(whitelist, System.Net.IPAddress.Parse(normalized)))
             {
                 bannedSet.Add(normalized);
             }
@@ -140,7 +151,13 @@ public static class FirewallPlanner
         // ---- Custom rules
         foreach (var rule in settings.CustomRules)
         {
-            plan.Rules.Add(ToSpec(prefix, rule));
+            var spec = ToSpec(prefix, rule);
+            if (rule.RemoteGroups.Count > 0)
+            {
+                spec = WithGroups(spec, IpGroups.Expand(IpGroups.Find(settings, rule.RemoteGroups), input.HostLookup), input);
+            }
+
+            plan.Rules.Add(spec);
         }
 
         // ---- Ports page
@@ -170,9 +187,12 @@ public static class FirewallPlanner
         if (access == PortAccess.Restricted)
         {
             allowed = IPUtility.ParseList(port.AllowedAddresses);
-            if (port.AllowedCountries.Count > 0)
+            var groups = IpGroups.Expand(IpGroups.Find(input.Settings, port.AllowedGroups), input.HostLookup);
+            allowed.AddRange(groups.Ranges);
+            var countries = port.AllowedCountries.Concat(groups.Countries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (countries.Count > 0)
             {
-                if (input.CountryRangeLookup?.Invoke(port.AllowedCountries) is { } countryRanges)
+                if (input.CountryRangeLookup?.Invoke(countries) is { } countryRanges)
                 {
                     allowed.AddRange(countryRanges);
                 }
@@ -222,6 +242,27 @@ public static class FirewallPlanner
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// Adds the addresses of a custom rule's IP groups. A rule whose groups have no known address yet (and no addresses
+    /// of its own) is turned off, because an empty address list would mean "any address".
+    /// </summary>
+    private static FirewallRuleSpec WithGroups(FirewallRuleSpec spec, IpGroupExpansion groups, FirewallPlanInput input)
+    {
+        var ranges = new List<IPAddressRange>(groups.Ranges);
+        if (groups.Countries.Count > 0 && input.CountryRangeLookup?.Invoke(groups.Countries) is { } countryRanges)
+        {
+            ranges.AddRange(countryRanges);
+        }
+
+        var own = spec.RemoteAddresses.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var ownRanges = own.Where(IpGroups.IsAddress).Select(IPAddressRange.Parse);
+        var keywords = own.Where(IsAddressKeyword);
+        var merged = IPAddressRange.Merge(ownRanges.Concat(ranges)).Select(r => r.ToFirewallString()).Concat(keywords).ToList();
+        return merged.Count == 0
+            ? spec with { Enabled = false, Description = spec.Description + " (turned off: its IP groups have no known address yet)" }
+            : spec with { RemoteAddresses = string.Join(',', merged) };
     }
 
     public static string PortProtocolName(RuleProtocol protocol) => protocol switch

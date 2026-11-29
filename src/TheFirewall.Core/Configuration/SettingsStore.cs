@@ -85,6 +85,8 @@ public sealed class SettingsStore(string path, ILogger logger)
         s.BanPolicy ??= new BanPolicy();
         s.UserNames ??= new UserNamePolicy();
         s.Whitelist ??= [];
+        s.WhitelistGroups ??= [];
+        s.IpGroups ??= [];
         s.Blacklist ??= [];
         s.CustomRules ??= [];
         s.Ports ??= [];
@@ -147,6 +149,25 @@ public sealed class SettingsStore(string path, ILogger logger)
 
         EnsureUniqueIds(s.CustomRules, r => r.Id, (r, id) => r.Id = id);
         EnsureUniqueIds(s.Ports, r => r.Id, (r, id) => r.Id = id);
+        EnsureUniqueIds(s.IpGroups, g => g.Id, (g, id) => g.Id = id);
+        foreach (var group in s.IpGroups)
+        {
+            group.Name = (group.Name ?? string.Empty).Trim();
+            group.Description = (group.Description ?? string.Empty).Trim();
+            group.Entries = (group.Entries ?? []).Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Value))
+                .Select(e => new IpGroupEntry { Name = (e.Name ?? string.Empty).Trim(), Value = e.Value.Trim() }).ToList();
+            group.Countries = (group.Countries ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim().ToUpperInvariant()).Distinct().ToList();
+        }
+
+        // References to groups that no longer exist are dropped.
+        var groupIds = new HashSet<string>(s.IpGroups.Select(g => g.Id), StringComparer.Ordinal);
+        List<string> KnownGroups(List<string>? ids) => (ids ?? []).Where(groupIds.Contains).Distinct().ToList();
+        s.WhitelistGroups = KnownGroups(s.WhitelistGroups);
+        foreach (var rule in s.CustomRules)
+        {
+            rule.RemoteGroups = KnownGroups(rule.RemoteGroups);
+        }
+
         foreach (var port in s.Ports)
         {
             port.Name = (port.Name ?? string.Empty).Trim();
@@ -154,6 +175,7 @@ public sealed class SettingsStore(string path, ILogger logger)
             port.AllowedAddresses ??= string.Empty;
             port.AllowedCountries = (port.AllowedCountries ?? []).Where(c => !string.IsNullOrWhiteSpace(c))
                 .Select(c => c.Trim().ToUpperInvariant()).Distinct().ToList();
+            port.AllowedGroups = KnownGroups(port.AllowedGroups);
             port.Schedule ??= new PortSchedule();
             port.Schedule.From ??= string.Empty;
             port.Schedule.To ??= string.Empty;
@@ -175,6 +197,38 @@ public sealed class SettingsStore(string path, ILogger logger)
         {
             feed.RefreshHours = Math.Clamp(feed.RefreshHours, 1, 24 * 30);
             feed.MaxEntries = Math.Clamp(feed.MaxEntries, 1, 1_000_000);
+        }
+    }
+
+    private static void ValidateGroups(List<string> errors, List<IpGroup> groups)
+    {
+        foreach (var duplicate in groups.Where(g => g.Name.Length > 0).GroupBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Where(g => g.Count() > 1))
+        {
+            errors.Add($"IP group '{duplicate.Key}': another group has the same name.");
+        }
+
+        foreach (var group in groups)
+        {
+            var label = $"IP group '{(group.Name.Length > 0 ? group.Name : group.Id)}'";
+            if (group.Name.Length == 0)
+            {
+                errors.Add($"{label}: a name is required.");
+            }
+
+            foreach (var entry in group.Entries.Where(e => !IpGroups.IsAddress(e.Value) && !IpGroups.IsHostName(e.Value)))
+            {
+                errors.Add($"{label}: '{entry.Value}' is not an IP address, CIDR block, range or host name.");
+            }
+
+            foreach (var code in group.Countries.Where(c => !Geo.Countries.IsValidCode(c)))
+            {
+                errors.Add($"{label}: '{code}' is not a known country code.");
+            }
+
+            if (group.Entries.Count == 0 && group.Countries.Count == 0)
+            {
+                errors.Add($"{label}: add at least one address, host name or country.");
+            }
         }
     }
 
@@ -214,9 +268,9 @@ public sealed class SettingsStore(string path, ILogger logger)
                 errors.Add($"{label}: '{code}' is not a known country code.");
             }
 
-            if (addresses.Count == 0 && invalid.Count == 0 && port.AllowedCountries.Count == 0)
+            if (addresses.Count == 0 && invalid.Count == 0 && port.AllowedCountries.Count == 0 && port.AllowedGroups.Count == 0)
             {
-                errors.Add($"{label}: add at least one address or country that may connect, or close the port instead.");
+                errors.Add($"{label}: add at least one address, country or IP group that may connect, or close the port instead.");
             }
         }
 
@@ -296,6 +350,8 @@ public sealed class SettingsStore(string path, ILogger logger)
         {
             ValidatePort(errors, port);
         }
+
+        ValidateGroups(errors, s.IpGroups);
 
         foreach (var source in s.CustomSources)
         {
