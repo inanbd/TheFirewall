@@ -63,6 +63,7 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 | ![Ports: open, restrict or close ports, with schedules](docs/screenshots/ports.png) | ![Ports listening on this computer and who can reach them](docs/screenshots/ports-listening.png) |
 | ![Windows Firewall: on/off and defaults for each network type](docs/screenshots/windows-firewall.png) | ![Windows Firewall: every rule, with search and filters](docs/screenshots/windows-firewall-rules.png) |
 | ![Windows Firewall log with country flags](docs/screenshots/windows-firewall-log.png) | ![Editing any Windows Firewall rule](docs/screenshots/windows-firewall-rule-editor.png) |
+| ![IP groups: named addresses, host names and countries](docs/screenshots/ip-groups.png) | ![Editing an IP group](docs/screenshots/ip-group-editor.png) |
 | ![Login monitors](docs/screenshots/login-monitors.png) | ![Custom login monitor with tester](docs/screenshots/custom-monitor.png) |
 | ![Country blocking](docs/screenshots/countries.png) | ![Firewall rules](docs/screenshots/firewall-rules.png) |
 
