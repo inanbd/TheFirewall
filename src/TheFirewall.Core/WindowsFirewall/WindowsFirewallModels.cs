@@ -431,11 +431,13 @@ public static class FirewallLogParser
     /// <summary>Field names from the "#Fields:" header line, or the standard ones.</summary>
     public static string[] ReadFields(IEnumerable<string> headerLines)
     {
-        foreach (var line in headerLines)
+        foreach (var raw in headerLines)
         {
+            // Log files use CRLF line endings; the trailing \r must not become part of the last field name.
+            var line = raw.Trim();
             if (line.StartsWith("#Fields:", StringComparison.OrdinalIgnoreCase))
             {
-                return line["#Fields:".Length..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return line["#Fields:".Length..].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
             }
         }
 

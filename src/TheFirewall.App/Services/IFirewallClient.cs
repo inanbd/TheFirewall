@@ -1,6 +1,7 @@
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
 using TheFirewall.Core.Ipc;
+using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.App.Services;
 
@@ -72,6 +73,31 @@ public interface IFirewallClient
     Task<ServiceStatusDto> UpdateGeoAsync();
 
     Task<List<FeedInfoDto>> GetFeedsAsync();
+
+    // ---- Windows Firewall itself
+    Task<WfStatus> GetWindowsFirewallStatusAsync();
+
+    Task<List<WfRule>> GetWindowsFirewallRulesAsync();
+
+    Task<WfLogResponse> GetWindowsFirewallLogAsync(int limit);
+
+    Task<List<WfBackupInfo>> GetWindowsFirewallBackupsAsync();
+
+    Task<WfChangeResult> SetWindowsFirewallProfilesAsync(WfProfileChange change);
+
+    Task<WfChangeResult> SaveWindowsFirewallRuleAsync(WfRuleEdit edit);
+
+    Task<WfChangeResult> EnableWindowsFirewallRulesAsync(WfRuleEnableRequest request);
+
+    Task<WfChangeResult> DeleteWindowsFirewallRulesAsync(WfRuleDeleteRequest request);
+
+    Task<WfChangeResult> SetWindowsFirewallGroupAsync(WfGroupRequest request);
+
+    Task<WfBackupInfo> CreateWindowsFirewallBackupAsync();
+
+    Task<WfChangeResult> RestoreWindowsFirewallBackupAsync(string fileName);
+
+    Task DeleteWindowsFirewallBackupAsync(string fileName);
 
     /// <summary>Ports programs on this computer listen on, and whether each can be reached from the network.</summary>
     Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync();

@@ -44,6 +44,15 @@ public class WindowsFirewallTests
     }
 
     [Fact]
+    public void Parses_logs_with_windows_line_endings()
+    {
+        var lines = Log.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal).Split('\n');
+        var entries = FirewallLogParser.Parse(lines, FirewallLogParser.ReadFields(lines));
+        Assert.Equal(4, entries[0].ProcessId);
+        Assert.Equal(1888, entries[1].ProcessId);
+    }
+
+    [Fact]
     public void Identical_rules_get_different_keys_and_keys_ignore_the_enabled_state()
     {
         var fingerprint = WfRuleKey.Fingerprint("@FirewallAPI.dll,-28502", 1, 1, 6, "445", "*", "*", "*", "System", "", "@FirewallAPI.dll,-28502", 0x7FFFFFFF, "");

@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
 using TheFirewall.Core.Ipc;
+using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.App.Services;
 
@@ -225,6 +226,32 @@ public sealed class ServiceClient(Dispatcher dispatcher) : IFirewallClient
     public Task<ServiceStatusDto> UpdateGeoAsync() => Request<ServiceStatusDto>(IpcCommands.UpdateGeo);
 
     public Task<List<FeedInfoDto>> GetFeedsAsync() => Request<List<FeedInfoDto>>(IpcCommands.Feeds);
+
+    public Task<WfStatus> GetWindowsFirewallStatusAsync() => Request<WfStatus>(IpcCommands.WfStatus);
+
+    public Task<List<WfRule>> GetWindowsFirewallRulesAsync() => Request<List<WfRule>>(IpcCommands.WfRules);
+
+    public Task<WfLogResponse> GetWindowsFirewallLogAsync(int limit) => Request<WfLogResponse>(IpcCommands.WfLog, new WfLogRequest { Limit = limit });
+
+    public Task<List<WfBackupInfo>> GetWindowsFirewallBackupsAsync() => Request<List<WfBackupInfo>>(IpcCommands.WfBackups);
+
+    public Task<WfChangeResult> SetWindowsFirewallProfilesAsync(WfProfileChange change) => Request<WfChangeResult>(IpcCommands.WfSetProfiles, change);
+
+    public Task<WfChangeResult> SaveWindowsFirewallRuleAsync(WfRuleEdit edit) => Request<WfChangeResult>(IpcCommands.WfSaveRule, edit);
+
+    public Task<WfChangeResult> EnableWindowsFirewallRulesAsync(WfRuleEnableRequest request) => Request<WfChangeResult>(IpcCommands.WfEnableRules, request);
+
+    public Task<WfChangeResult> DeleteWindowsFirewallRulesAsync(WfRuleDeleteRequest request) => Request<WfChangeResult>(IpcCommands.WfDeleteRules, request);
+
+    public Task<WfChangeResult> SetWindowsFirewallGroupAsync(WfGroupRequest request) => Request<WfChangeResult>(IpcCommands.WfSetGroup, request);
+
+    public Task<WfBackupInfo> CreateWindowsFirewallBackupAsync() => Request<WfBackupInfo>(IpcCommands.WfCreateBackup);
+
+    public Task<WfChangeResult> RestoreWindowsFirewallBackupAsync(string fileName) =>
+        Request<WfChangeResult>(IpcCommands.WfRestoreBackup, new WfBackupRequest { FileName = fileName });
+
+    public Task DeleteWindowsFirewallBackupAsync(string fileName) =>
+        Client.RequestAsync(IpcCommands.WfDeleteBackup, new WfBackupRequest { FileName = fileName });
 
     public Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync() =>
         Request<TheFirewall.Core.Ports.ListeningPortsResponse>(IpcCommands.ListeningPorts);

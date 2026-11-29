@@ -600,6 +600,44 @@ public sealed class DemoClient : IFirewallClient
 
     public Task<List<FeedInfoDto>> RefreshFeedsAsync() => GetFeedsAsync();
 
+    private DemoWindowsFirewall? windowsFirewall;
+
+    private DemoWindowsFirewall WindowsFirewall => windowsFirewall ??= new DemoWindowsFirewall(new Random(7));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfStatus> GetWindowsFirewallStatusAsync() => Task.FromResult(WindowsFirewall.Status());
+
+    public Task<List<TheFirewall.Core.WindowsFirewall.WfRule>> GetWindowsFirewallRulesAsync() => Task.FromResult(WindowsFirewall.Rules());
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfLogResponse> GetWindowsFirewallLogAsync(int limit) => Task.FromResult(WindowsFirewall.Log(limit));
+
+    public Task<List<TheFirewall.Core.WindowsFirewall.WfBackupInfo>> GetWindowsFirewallBackupsAsync() => Task.FromResult(WindowsFirewall.Backups());
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> SetWindowsFirewallProfilesAsync(TheFirewall.Core.WindowsFirewall.WfProfileChange change) =>
+        Task.FromResult(WindowsFirewall.SetProfiles(change));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> SaveWindowsFirewallRuleAsync(TheFirewall.Core.WindowsFirewall.WfRuleEdit edit) =>
+        Task.FromResult(WindowsFirewall.Save(edit));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> EnableWindowsFirewallRulesAsync(TheFirewall.Core.WindowsFirewall.WfRuleEnableRequest request) =>
+        Task.FromResult(WindowsFirewall.Enable(request));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> DeleteWindowsFirewallRulesAsync(TheFirewall.Core.WindowsFirewall.WfRuleDeleteRequest request) =>
+        Task.FromResult(WindowsFirewall.Delete(request));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> SetWindowsFirewallGroupAsync(TheFirewall.Core.WindowsFirewall.WfGroupRequest request) =>
+        Task.FromResult(WindowsFirewall.SetGroup(request));
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfBackupInfo> CreateWindowsFirewallBackupAsync() => Task.FromResult(WindowsFirewall.Backup());
+
+    public Task<TheFirewall.Core.WindowsFirewall.WfChangeResult> RestoreWindowsFirewallBackupAsync(string fileName) =>
+        Task.FromResult(new TheFirewall.Core.WindowsFirewall.WfChangeResult { Changed = 1 });
+
+    public Task DeleteWindowsFirewallBackupAsync(string fileName)
+    {
+        WindowsFirewall.DeleteBackup(fileName);
+        return Task.CompletedTask;
+    }
+
     public Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync()
     {
         const string svchost = @"C:\Windows\System32\svchost.exe";
