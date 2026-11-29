@@ -289,7 +289,7 @@
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Program" Binding="{Binding ProgramText}" Width="*" MinWidth="120" />
-                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Protocol / port" Binding="{Binding ProtocolText}" Width="110" MinWidth="110" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Protocol" Binding="{Binding ProtocolText}" Width="110" MinWidth="110" />
                 <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Remote" Binding="{Binding RemoteText}" Width="110" MinWidth="110" />
                 <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Networks" Binding="{Binding ProfilesText}" Width="90" MinWidth="90" />
               </DataGrid.Columns>
@@ -415,8 +415,8 @@
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Dir." Binding="{Binding Direction}" Width="78" MinWidth="78" />
-                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Protocol" Binding="{Binding Protocol}" Width="72" MinWidth="72" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Dir." Binding="{Binding DirectionText}" Width="52" MinWidth="52" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Type" Binding="{Binding Protocol}" Width="64" MinWidth="64" />
                 <DataGridTemplateColumn Header="Remote address" Width="2*" MinWidth="170" SortMemberPath="RemoteAddress">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate DataType="{x:Type wf:WfLogEntry}">
@@ -428,8 +428,8 @@
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Port" Binding="{Binding DestinationPort}" Width="70" MinWidth="70" />
-                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="From port" Binding="{Binding SourcePort}" Width="80" MinWidth="80" />
-                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Process" Binding="{Binding ProcessId}" Width="*" MinWidth="70" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="From port" Binding="{Binding SourcePort}" Width="92" MinWidth="92" />
+                <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Process ID" Binding="{Binding ProcessId}" Width="*" MinWidth="90" />
               </DataGrid.Columns>
             </DataGrid>
           </Border>

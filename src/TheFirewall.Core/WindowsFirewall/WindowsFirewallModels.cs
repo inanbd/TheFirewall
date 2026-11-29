@@ -296,6 +296,9 @@ public sealed class WfLogEntry
     [JsonIgnore]
     public bool IsIncoming => Direction.Equals("RECEIVE", StringComparison.OrdinalIgnoreCase);
 
+    [JsonIgnore]
+    public string DirectionText => IsIncoming ? "In" : "Out";
+
     /// <summary>The other side of the connection.</summary>
     [JsonIgnore]
     public string RemoteAddress => IsIncoming ? SourceAddress : DestinationAddress;
