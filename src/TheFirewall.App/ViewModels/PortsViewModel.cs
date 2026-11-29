@@ -41,7 +41,7 @@ public sealed partial class PortItem(PortRule rule, PortsViewModel owner) : Obse
             {
                 PortStateReason.TemporarilyOpen => $"Temporarily open to everyone until {FormatTime(state.NextChangeUtc)}",
                 PortStateReason.OutsideSchedule => $"Closed now (outside its open hours){(state.NextChangeUtc is null ? string.Empty : $" · opens {FormatTime(state.NextChangeUtc)}")}",
-                _ => Describe(Rule) + (state.NextChangeUtc is null ? string.Empty : $" · until {FormatTime(state.NextChangeUtc)}"),
+                _ => Describe(Rule, owner.Groups) + (state.NextChangeUtc is null ? string.Empty : $" · until {FormatTime(state.NextChangeUtc)}"),
             };
         }
     }
@@ -61,16 +61,18 @@ public sealed partial class PortItem(PortRule rule, PortsViewModel owner) : Obse
     [ObservableProperty]
     public partial string UsageText { get; set; } = string.Empty;
 
-    public static string Describe(PortRule rule) => rule.Access switch
+    public static string Describe(PortRule rule, IReadOnlyList<IpGroup>? groups = null) => rule.Access switch
     {
         PortAccess.Everyone => "Open to everyone",
-        PortAccess.Restricted => $"Only {WhoText(rule)} can connect",
+        PortAccess.Restricted => $"Only {WhoText(rule, groups)} can connect",
         _ => "Closed · everyone is blocked except your whitelist and local network",
     };
 
-    public static string WhoText(PortRule rule)
+    /// <summary>"Office, 203.0.113.7 and Germany": the groups, addresses and countries that may connect.</summary>
+    public static string WhoText(PortRule rule, IReadOnlyList<IpGroup>? groups = null)
     {
-        var names = IPUtility.ParseList(rule.AllowedAddresses).Select(a => a.ToFirewallString())
+        var names = (groups ?? []).Where(g => rule.AllowedGroups.Contains(g.Id)).Select(g => g.Name)
+            .Concat(IPUtility.ParseList(rule.AllowedAddresses).Select(a => a.ToFirewallString()))
             .Concat(rule.AllowedCountries.Select(Countries.GetName)).ToList();
         return names.Count switch
         {
@@ -169,6 +171,9 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
 
     public ObservableCollection<PortItem> Ports { get; } = [];
 
+    /// <summary>The IP groups (for names in descriptions and for the port editor).</summary>
+    public IReadOnlyList<IpGroup> Groups { get; private set; } = [];
+
     public ObservableCollection<ListeningPortItem> Listening { get; } = [];
 
     public IReadOnlyList<KnownPort> QuickAdd => PortCatalog.Common;
@@ -185,6 +190,7 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
         var listeningTask = LoadListeningAsync();
         var settings = await settingsTask;
         await listeningTask;
+        Groups = [.. settings.IpGroups];
 
         Ports.Clear();
         foreach (var rule in settings.Ports)
@@ -267,13 +273,14 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
 
     internal async Task EditAsync(PortRule rule, bool isNew)
     {
-        var dialog = new PortEditorWindow(rule, isNew, CurrentSituation(rule)) { Owner = System.Windows.Application.Current.MainWindow };
+        var dialog = new PortEditorWindow(rule, isNew, CurrentSituation(rule), Groups) { Owner = System.Windows.Application.Current.MainWindow };
         if (dialog.ShowDialog() != true)
         {
             return;
         }
 
         var result = dialog.Result;
+        var newGroups = dialog.NewGroups;
         if (!ConfirmLockout(result))
         {
             return;
@@ -281,6 +288,7 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
 
         await SaveAsync(s =>
         {
+            s.IpGroups.AddRange(newGroups.Where(g => s.IpGroups.All(existing => existing.Id != g.Id)));
             var index = s.Ports.FindIndex(p => p.Id == result.Id);
             if (index >= 0)
             {
@@ -303,7 +311,8 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
         var changed = item.Rule.Clone();
         changed.Access = access;
         changed.OpenUntilUtc = null;
-        if (access == PortAccess.Restricted && string.IsNullOrWhiteSpace(changed.AllowedAddresses) && changed.AllowedCountries.Count == 0)
+        if (access == PortAccess.Restricted && string.IsNullOrWhiteSpace(changed.AllowedAddresses) && changed.AllowedCountries.Count == 0 &&
+            changed.AllowedGroups.Count == 0)
         {
             // Choose who may connect first.
             await EditAsync(changed, isNew: false);
@@ -407,7 +416,7 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
     }
 
     /// <summary>Warns before closing or restricting a port that may be how the user is connected right now.</summary>
-    private static bool ConfirmLockout(PortRule rule)
+    private bool ConfirmLockout(PortRule rule)
     {
         if (rule.Access == PortAccess.Everyone && !rule.Schedule.Enabled)
         {
@@ -416,7 +425,7 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
 
         var what = rule.Access switch
         {
-            PortAccess.Restricted => $"everyone except {PortItem.WhoText(rule)}, your whitelist and your local network will be blocked",
+            PortAccess.Restricted => $"everyone except {PortItem.WhoText(rule, Groups)}, your whitelist and your local network will be blocked",
             PortAccess.Nobody => "everyone except your whitelist and your local network will be blocked",
             _ => "it will be closed outside its open hours",
         };

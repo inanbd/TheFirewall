@@ -1,0 +1,121 @@
+<Window x:Class="TheFirewall.App.Views.Dialogs.IpGroupEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="clr-namespace:TheFirewall.App.Controls"
+        xmlns:dlg="clr-namespace:TheFirewall.App.Views.Dialogs"
+        Title="IP group" Width="680" Height="720" MinHeight="480" MinWidth="560"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="24,20,24,12">
+        <TextBlock x:Name="HeaderText" Text="New IP group" Style="{StaticResource SectionTitle}" FontSize="20" />
+        <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
+                   Text="A named set of addresses you can use on ports, the whitelist and firewall rules. Change it here and everything that uses it is updated." />
+
+        <TextBlock Text="Group name" Style="{StaticResource FieldLabel}" />
+        <TextBox x:Name="NameBox" TextChanged="OnChanged" />
+        <TextBlock Text="Description (optional)" Style="{StaticResource FieldLabel}" />
+        <TextBox x:Name="DescriptionBox" />
+
+        <TextBlock Text="Addresses and host names" Style="{StaticResource FieldLabel}" Margin="0,18,0,4" />
+        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"
+                   Text="An IP address, CIDR block (203.0.113.0/24), range (10.0.0.1-10.0.0.50) or host name (home.example.net). Host names are looked up every 5 minutes, so a home connection with a changing address keeps working." />
+        <Grid Margin="0,0,40,4">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" />
+            <ColumnDefinition Width="3*" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="Name" Style="{StaticResource Caption}" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="1" Text="Address or host name" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="8,0,0,0" />
+        </Grid>
+        <ItemsControl x:Name="EntryList">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type dlg:IpGroupEntryRow}">
+              <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="2*" />
+                  <ColumnDefinition Width="3*" />
+                  <ColumnDefinition Width="40" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid>
+                  <TextBox x:Name="EntryName" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name" />
+                  <TextBlock Text="e.g. Main office" IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Style="{StaticResource Caption}"
+                             Visibility="{Binding Text, ElementName=EntryName, Converter={StaticResource EmptyToVisible}}" />
+                </Grid>
+                <Grid Grid.Column="1" Margin="8,0,0,0">
+                  <TextBox x:Name="EntryValue" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" FontFamily="Cascadia Mono, Consolas"
+                           AutomationProperties.Name="Address or host name" TextChanged="OnChanged" />
+                  <TextBlock Text="203.0.113.0/24 or home.example.net" IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Style="{StaticResource Caption}"
+                             Visibility="{Binding Text, ElementName=EntryValue, Converter={StaticResource EmptyToVisible}}" />
+                </Grid>
+                <Button Grid.Column="2" Style="{StaticResource SubtleButton}" Margin="4,0,0,0" Padding="8" Click="OnRemoveEntry" Tag="{Binding}"
+                        ToolTip="Remove" AutomationProperties.Name="Remove address">
+                  <TextBlock Text="&#xE711;" Style="{StaticResource Glyph}" FontSize="12" />
+                </Button>
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KindText}" Style="{StaticResource Caption}" Margin="10,2,0,0"
+                           Foreground="{Binding KindBrush}" Visibility="{Binding KindText, Converter={StaticResource NullToVisibility}}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button HorizontalAlignment="Left" Click="OnAddEntry" Margin="0,4,0,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" FontSize="12" />
+            <TextBlock Text="Add an address" Margin="8,0,0,0" />
+          </StackPanel>
+        </Button>
+
+        <TextBlock Text="Countries (optional)" Style="{StaticResource FieldLabel}" Margin="0,20,0,6" />
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <ComboBox x:Name="CountryPicker" IsEditable="True" IsTextSearchEnabled="True" DisplayMemberPath="Name" TextSearch.TextPath="Name"
+                    AutomationProperties.Name="Country to add" />
+          <Button Grid.Column="1" Content="Add country" Margin="8,0,0,0" Click="OnAddCountry" />
+        </Grid>
+        <ItemsControl x:Name="CountryList" Margin="0,8,0,0">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Style="{StaticResource Pill}" Margin="0,0,6,6" Padding="8,2,2,2">
+                <StackPanel Orientation="Horizontal">
+                  <ctl:CountryFlag Code="{Binding Code}" Margin="0,0,6,0" />
+                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                  <Button Style="{StaticResource SubtleButton}" Padding="6,2" Margin="4,0,0,0" Tag="{Binding Code}" Click="OnRemoveCountry"
+                          ToolTip="Remove" AutomationProperties.Name="Remove country">
+                    <TextBlock Text="&#xE711;" Style="{StaticResource Glyph}" FontSize="10" />
+                  </Button>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Border Grid.Row="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="24,12">
+      <Grid>
+        <TextBlock x:Name="ErrorText" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                   VerticalAlignment="Center" Margin="0,0,240,0" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Content="Save group" IsDefault="True" Style="{DynamicResource AccentButtonStyle}" MinWidth="110" Click="OnOk" />
+          <Button Content="Cancel" IsCancel="True" MinWidth="100" Margin="8,0,0,0" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

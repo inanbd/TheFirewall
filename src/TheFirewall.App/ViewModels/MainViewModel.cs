@@ -31,6 +31,7 @@ public sealed partial class MainViewModel : ObservableObject
             new RulesViewModel(services),
             new WindowsFirewallViewModel(services),
             new ListsViewModel(services),
+            new IpGroupsViewModel(services),
             new SourcesViewModel(services),
             new CountriesViewModel(services),
             new FeedsViewModel(services),

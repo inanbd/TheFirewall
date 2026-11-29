@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using Microsoft.Win32;
 using TheFirewall.App.ViewModels;
 using TheFirewall.Core.Configuration;
+using TheFirewall.Core.Ipc;
 using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.App.Views.Dialogs;
@@ -14,15 +15,27 @@ public partial class WindowsRuleEditorWindow : Window
     private readonly WfRule? original;
     private readonly bool duplicate;
     private readonly bool ready;
+    private readonly Func<IReadOnlyList<string>, Task<IpGroupAddresses>>? expandGroups;
 
     /// <param name="rule">The rule to edit or copy; null for a new rule.</param>
     /// <param name="duplicate">True to create a new rule from <paramref name="rule"/>.</param>
     /// <param name="groups">Existing group names, offered in the group box.</param>
-    public WindowsRuleEditorWindow(WfRule? rule, bool duplicate, IReadOnlyList<string> groups)
+    /// <param name="ipGroups">IP groups whose addresses can be inserted.</param>
+    /// <param name="expandGroups">Gets the current addresses of IP groups from the service.</param>
+    public WindowsRuleEditorWindow(WfRule? rule, bool duplicate, IReadOnlyList<string> groups, IReadOnlyList<IpGroup>? ipGroups = null,
+        Func<IReadOnlyList<string>, Task<IpGroupAddresses>>? expandGroups = null)
     {
         original = rule;
         this.duplicate = duplicate;
+        this.expandGroups = expandGroups;
         InitializeComponent();
+        InsertGroupBox.ItemsSource = ipGroups?.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList() ?? [];
+        InsertGroupBox.SelectedIndex = InsertGroupBox.Items.Count > 0 ? 0 : -1;
+        if (InsertGroupBox.Items.Count == 0 || expandGroups is null)
+        {
+            InsertGroupPanel.Visibility = Visibility.Collapsed;
+            InsertGroupHint.Visibility = Visibility.Collapsed;
+        }
         Title = rule is null ? "New Windows Firewall rule" : duplicate ? "Copy of a Windows Firewall rule" : "Edit Windows Firewall rule";
         HeaderText.Text = Title;
         GroupBox.ItemsSource = groups;
@@ -143,6 +156,56 @@ public partial class WindowsRuleEditorWindow : Window
                            (string.IsNullOrEmpty(edit.RemoteAddresses) ? string.Empty : $", {(edit.Direction == RuleDirection.Inbound ? "from" : "to")} {edit.RemoteAddresses.Replace(",", ", ", StringComparison.Ordinal)}") +
                            $" on {WindowsFirewallViewModel.ProfilesText(edit.Profiles).ToLowerInvariant()} networks.";
         ErrorText.Text = edit.Validate().FirstOrDefault() ?? string.Empty;
+    }
+
+    private async void OnInsertGroup(object sender, RoutedEventArgs e)
+    {
+        if (InsertGroupBox.SelectedItem is not IpGroup group || expandGroups is null)
+        {
+            return;
+        }
+
+        IpGroupAddresses result;
+        try
+        {
+            result = await expandGroups([group.Id]);
+        }
+        catch (Exception ex)
+        {
+            Services.UiDialogs.HandleError(ex, "Unable to read the IP group");
+            return;
+        }
+
+        var notes = new List<string>();
+        if (result.UnresolvedHosts.Count > 0)
+        {
+            notes.Add($"These host names have not been found yet and are left out: {string.Join(", ", result.UnresolvedHosts)}.");
+        }
+
+        if (result.CountriesMissing)
+        {
+            notes.Add("The group's countries are left out because the country database is not available yet.");
+        }
+
+        if (result.Addresses.Count == 0)
+        {
+            Services.UiDialogs.Info("IP group", $"\"{group.Name}\" has no addresses to insert right now. {string.Join(" ", notes)}");
+            return;
+        }
+
+        if (result.Addresses.Count > 1000 && !Services.UiDialogs.Confirm("IP group",
+                $"\"{group.Name}\" stands for {result.Addresses.Count:N0} address ranges (its countries). Very large rules make Windows Firewall slower. Insert them anyway?"))
+        {
+            return;
+        }
+
+        var existing = Split(RemoteAddressesBox.Text.Replace(' ', ',')).ToList();
+        existing.AddRange(result.Addresses.Where(a => !existing.Contains(a, StringComparer.OrdinalIgnoreCase)));
+        RemoteAddressesBox.Text = string.Join(Environment.NewLine, existing);
+        if (notes.Count > 0)
+        {
+            Services.UiDialogs.Info("IP group", string.Join(Environment.NewLine + Environment.NewLine, notes));
+        }
     }
 
     private void OnBrowse(object sender, RoutedEventArgs e)

@@ -11,10 +11,12 @@ public partial class RuleEditorWindow : Window
     private readonly CustomFirewallRule original;
     private bool ready;
 
-    public RuleEditorWindow(CustomFirewallRule rule, bool isNew)
+    public RuleEditorWindow(CustomFirewallRule rule, bool isNew, IReadOnlyList<IpGroup>? groups = null)
     {
         original = rule;
         InitializeComponent();
+        GroupPicker.Initialize(groups ?? [], rule.RemoteGroups);
+        GroupPicker.Changed += (_, _) => Update();
         Title = isNew ? "New firewall rule" : "Edit firewall rule";
         HeaderText.Text = Title;
 
@@ -64,8 +66,12 @@ public partial class RuleEditorWindow : Window
             RemoteAddresses = string.Join(",", AddressesBox.Text.Split([',', ';', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
             ProgramPath = ProgramBox.Text.Trim(),
             Profiles = profiles == RuleProfiles.None ? RuleProfiles.All : profiles,
+            RemoteGroups = [.. GroupPicker.SelectedIds],
         };
     }
+
+    /// <summary>Groups created with "New group…" while editing; saved together with the rule.</summary>
+    public IReadOnlyList<IpGroup> NewGroups => GroupPicker.NewGroups;
 
     private void Update()
     {
@@ -78,15 +84,16 @@ public partial class RuleEditorWindow : Window
         bool ports = rule.Protocol is RuleProtocol.Tcp or RuleProtocol.Udp;
         PortsPanel.IsEnabled = ports;
         PortsHint.Text = ports ? "e.g. 3389 or 80, 443, 8000-8100. Leave empty for all ports." : "Ports can only be set for TCP or UDP.";
-        PreviewText.Text = $"{(rule.Action == RuleAction.Allow ? "Allow" : "Block")}: {RuleItem.Describe(rule)}";
+        PreviewText.Text = $"{(rule.Action == RuleAction.Allow ? "Allow" : "Block")}: {RuleItem.Describe(rule, GroupPicker.AllGroups)}";
 
         var errors = Validate(rule);
         ErrorText.Text = errors.FirstOrDefault() ?? string.Empty;
     }
 
-    private static List<string> Validate(CustomFirewallRule rule)
+    private List<string> Validate(CustomFirewallRule rule)
     {
         var settings = new FirewallSettings { ThreatFeeds = [] };
+        settings.IpGroups.AddRange(GroupPicker.AllGroups.Select(g => g.Clone()));
         settings.CustomRules.Add(rule);
         return SettingsStore.Validate(settings).Select(e => e.Replace($"Firewall rule '{rule.Name}': ", string.Empty, StringComparison.Ordinal)).ToList();
     }

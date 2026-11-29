@@ -32,6 +32,9 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
   Remote Desktop only from your office), open it only during set hours or for a while ("open RDP for 2 hours"), and
   see every port programs listen on and whether other computers can reach it. Your whitelist and local network can
   always connect, so closing a port never locks them out.
+- **IP groups** – save addresses under a name ("Office", "Admins at home"): IP addresses, CIDR blocks, ranges, host
+  names (looked up every 5 minutes, so a home connection with a changing address keeps working) and whole countries.
+  Use the same group on several ports, on the whitelist and in firewall rules; change it once and everything follows.
 - **Custom firewall rules** – allow or block ports, protocols, addresses and programs, inbound or outbound.
 - **Windows Firewall control** – turn Windows Defender Firewall on or off and choose its defaults for each network type,
   browse, search, edit, turn on/off and delete every rule (Windows' own and other programs' too), switch whole rule

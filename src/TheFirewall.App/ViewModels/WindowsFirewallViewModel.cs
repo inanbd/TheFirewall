@@ -456,7 +456,20 @@ public sealed partial class WindowsFirewallViewModel : PageViewModel
     private async Task EditRuleAsync(WfRule? rule, bool duplicate)
     {
         var groups = Rules.Select(r => r.Group).Where(g => !string.IsNullOrEmpty(g) && g != "TheFirewall").Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToList();
-        var dialog = new WindowsRuleEditorWindow(rule, duplicate, groups) { Owner = System.Windows.Application.Current.MainWindow };
+        IReadOnlyList<IpGroup> ipGroups = [];
+        try
+        {
+            ipGroups = (await Services.Settings.LoadAsync()).IpGroups;
+        }
+        catch (Exception)
+        {
+            // The editor works without IP groups.
+        }
+
+        var dialog = new WindowsRuleEditorWindow(rule, duplicate, groups, ipGroups, ids => Client.ExpandIpGroupsAsync(ids))
+        {
+            Owner = System.Windows.Application.Current.MainWindow,
+        };
         if (dialog.ShowDialog() == true)
         {
             await RunChangeAsync(() => Client.SaveWindowsFirewallRuleAsync(dialog.Result), "Unable to save the rule");

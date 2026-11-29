@@ -99,6 +99,16 @@
         <TextBlock Text="Remote addresses" Style="{StaticResource FieldLabel}" />
         <TextBox x:Name="RemoteAddressesBox" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
                  FontFamily="Cascadia Mono, Consolas" TextChanged="OnChanged" />
+        <Grid x:Name="InsertGroupPanel" Margin="0,8,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <ComboBox x:Name="InsertGroupBox" DisplayMemberPath="Name" AutomationProperties.Name="IP group" />
+          <Button Grid.Column="1" Content="Insert group's addresses" Margin="8,0,0,0" Click="OnInsertGroup" />
+        </Grid>
+        <TextBlock x:Name="InsertGroupHint" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                   Text="Copies the IP group's current addresses into this rule. Windows Firewall rules do not follow later changes to the group; use the Ports or Firewall rules pages for rules that stay up to date." />
         <TextBlock Text="Local addresses" Style="{StaticResource FieldLabel}" />
         <TextBox x:Name="LocalAddressesBox" FontFamily="Cascadia Mono, Consolas" TextChanged="OnChanged" />
         <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap"

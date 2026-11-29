@@ -29,9 +29,52 @@
         <Grid Margin="0,12,0,0">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
-          <Grid Margin="0,0,0,10">
+
+          <!-- IP groups on the whitelist -->
+          <Border Grid.Row="0" Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,12">
+            <StackPanel>
+              <Grid>
+                <StackPanel Margin="0,0,200,0">
+                  <TextBlock Text="IP groups on the whitelist" Style="{StaticResource Body}" FontWeight="SemiBold" />
+                  <TextBlock Text="Every address, host name and country in these groups is never banned. Change a group on the IP groups page and the whitelist follows."
+                             Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button HorizontalAlignment="Right" VerticalAlignment="Top" Style="{StaticResource LinkButton}" Content="Manage IP groups…" Command="{Binding ManageGroupsCommand}" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding WhitelistGroups}" Margin="0,8,0,0">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Style="{StaticResource Pill}" Margin="0,0,6,6" Padding="8,2,2,2" ToolTip="{Binding Description}">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE716;" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource SubtleButton}" Padding="6,2" Margin="4,0,0,0" ToolTip="Remove from the whitelist" AutomationProperties.Name="Remove group"
+                                Command="{Binding DataContext.RemoveWhitelistGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                          <TextBlock Text="&#xE711;" Style="{StaticResource Glyph}" FontSize="10" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <StackPanel Orientation="Horizontal" Visibility="{Binding OtherGroups.Count, Converter={StaticResource CountToVisibility}}">
+                <ComboBox ItemsSource="{Binding OtherGroups}" SelectedItem="{Binding GroupToAdd}" DisplayMemberPath="Name" MinWidth="220" AutomationProperties.Name="IP group" />
+                <Button Content="Add group to the whitelist" Margin="8,0,0,0" Command="{Binding AddWhitelistGroupCommand}" />
+              </StackPanel>
+              <TextBlock Text="No IP groups yet. Create one on the IP groups page to whitelist a set of addresses under a name." Style="{StaticResource Caption}"
+                         Visibility="{Binding HasGroups, Converter={StaticResource InverseBoolToVisibility}}" />
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Row="1" Margin="0,0,0,10">
             <TextBlock Style="{StaticResource Caption}" VerticalAlignment="Center" MaxWidth="560" HorizontalAlignment="Left"
                        Text="Add your office, home and monitoring addresses here so a few mistyped passwords never lock you out. Local network addresses are never banned anyway." />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -49,7 +92,7 @@
               </Button>
             </StackPanel>
           </Grid>
-          <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4" Margin="0">
+          <Border Grid.Row="2" Style="{StaticResource Card}" Padding="4" Margin="0">
             <Grid>
               <DataGrid x:Name="WhiteGrid" Style="{StaticResource ListGrid}" ItemsSource="{Binding Whitelist}">
                 <DataGrid.Columns>

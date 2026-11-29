@@ -1,6 +1,7 @@
 <Window x:Class="TheFirewall.App.Views.Dialogs.RuleEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="clr-namespace:TheFirewall.App.Controls"
         Title="Firewall rule" Width="640" Height="760" MinHeight="500"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <Grid>
@@ -67,7 +68,10 @@
         <TextBox x:Name="AddressesBox" AcceptsReturn="True" Height="90" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
                  FontFamily="Cascadia Mono, Consolas" TextChanged="OnChanged" />
         <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0"
-                   Text="One per line or comma separated: addresses, CIDR blocks, ranges, or LocalSubnet / Internet / Intranet. Leave empty for any address." />
+                   Text="One per line or comma separated: addresses, CIDR blocks, ranges, or LocalSubnet / Internet / Intranet. Leave empty (and add no IP group) for any address." />
+
+        <TextBlock Text="IP groups (optional)" Style="{StaticResource FieldLabel}" />
+        <ctl:IpGroupPicker x:Name="GroupPicker" />
 
         <TextBlock Text="Program (optional)" Style="{StaticResource FieldLabel}" />
         <Grid>

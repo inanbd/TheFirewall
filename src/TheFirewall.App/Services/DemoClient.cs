@@ -128,6 +128,37 @@ public sealed class DemoClient : IFirewallClient
             Protocol = RuleProtocol.Tcp,
             RemotePorts = "23",
         });
+        s.IpGroups.Add(new IpGroup
+        {
+            Id = "demo-group-office",
+            Name = "Office",
+            Description = "Head office and the VPN gateway.",
+            Entries =
+            [
+                new IpGroupEntry { Name = "Head office", Value = "203.0.113.0/24" },
+                new IpGroupEntry { Name = "VPN gateway", Value = "198.51.100.7" },
+            ],
+        });
+        s.IpGroups.Add(new IpGroup
+        {
+            Id = "demo-group-admins",
+            Name = "Admins at home",
+            Description = "Home connections with changing addresses.",
+            Entries =
+            [
+                new IpGroupEntry { Name = "Kaizar's home", Value = "kaizar-home.ddns.net" },
+                new IpGroupEntry { Name = "Backup admin", Value = "backup-admin.example.net" },
+                new IpGroupEntry { Name = "Monitoring", Value = "198.51.100.17" },
+            ],
+        });
+        s.IpGroups.Add(new IpGroup
+        {
+            Id = "demo-group-partners",
+            Name = "EU partners",
+            Entries = [new IpGroupEntry { Name = "Partner NOC", Value = "192.0.2.128/25" }],
+            Countries = ["DE", "FR", "NL"],
+        });
+        s.WhitelistGroups = ["demo-group-office"];
         s.Ports.Add(new PortRule
         {
             Id = "demo-port-rdp",
@@ -135,8 +166,8 @@ public sealed class DemoClient : IFirewallClient
             Protocol = RuleProtocol.Any,
             Ports = "3389",
             Access = PortAccess.Restricted,
-            AllowedAddresses = "203.0.113.0/24",
-            AllowedCountries = ["US", "DE"],
+            AllowedGroups = ["demo-group-office", "demo-group-admins"],
+            AllowedCountries = ["US"],
         });
         s.Ports.Add(new PortRule { Id = "demo-port-sql", Name = "SQL Server", Protocol = RuleProtocol.Tcp, Ports = "1433", Access = PortAccess.Nobody });
         s.Ports.Add(new PortRule
@@ -599,6 +630,24 @@ public sealed class DemoClient : IFirewallClient
     }).ToList());
 
     public Task<List<FeedInfoDto>> RefreshFeedsAsync() => GetFeedsAsync();
+
+    public Task<List<TheFirewall.Core.Networking.HostNameState>> GetHostNamesAsync() => Task.FromResult(new List<TheFirewall.Core.Networking.HostNameState>
+    {
+        new() { Host = "kaizar-home.ddns.net", Addresses = ["192.0.2.44"], LastResolvedUtc = DateTimeOffset.UtcNow.AddMinutes(-3), LastAttemptUtc = DateTimeOffset.UtcNow.AddMinutes(-3) },
+        new() { Host = "backup-admin.example.net", LastAttemptUtc = DateTimeOffset.UtcNow.AddMinutes(-3), Error = "The name was not found." },
+    });
+
+    public Task<IpGroupAddresses> ExpandIpGroupsAsync(IReadOnlyList<string> groupIds)
+    {
+        var expansion = IpGroups.Expand(IpGroups.Find(settings, groupIds),
+            host => host == "kaizar-home.ddns.net" ? [System.Net.IPAddress.Parse("192.0.2.44")] : null);
+        return Task.FromResult(new IpGroupAddresses
+        {
+            Addresses = [.. expansion.Ranges.Select(r => r.ToFirewallString())],
+            UnresolvedHosts = expansion.UnresolvedHosts,
+            CountriesMissing = expansion.Countries.Count > 0,
+        });
+    }
 
     private DemoWindowsFirewall? windowsFirewall;
 

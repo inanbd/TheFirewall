@@ -91,6 +91,18 @@ internal static class ScreenshotRunner
                 }, isNew: false)),
                 ("dialog-source", new Views.Dialogs.SourceEditorWindow(services.Client, Core.Configuration.BuiltInSources.Find("custom-logfile")!.Clone(), isBuiltIn: false, isNew: true)),
                 ("dialog-ban", new Views.Dialogs.BanDialog()),
+                ("dialog-ip-group", new Views.Dialogs.IpGroupEditorWindow(new Core.Configuration.IpGroup
+                {
+                    Name = "Admins at home",
+                    Description = "Home connections with changing addresses.",
+                    Entries =
+                    [
+                        new Core.Configuration.IpGroupEntry { Name = "Kaizar's home", Value = "kaizar-home.ddns.net" },
+                        new Core.Configuration.IpGroupEntry { Name = "Monitoring", Value = "198.51.100.17" },
+                        new Core.Configuration.IpGroupEntry { Name = "Branch office", Value = "203.0.113.0/24" },
+                    ],
+                    Countries = ["DE"],
+                }, isNew: false, [])),
                 ("dialog-windows-rule", new Views.Dialogs.WindowsRuleEditorWindow(new Core.WindowsFirewall.WfRule
                 {
                     Key = "demo",
@@ -118,7 +130,13 @@ internal static class ScreenshotRunner
                     AllowedAddresses = "203.0.113.0/24",
                     AllowedCountries = ["US", "DE"],
                     Schedule = new Core.Configuration.PortSchedule { Enabled = true, Days = Core.Configuration.WeekDays.Weekdays, From = "07:00", To = "20:00" },
-                }, isNew: false, "Right now port 3389 (svchost, Remote Desktop Services): Open to everyone: allowed by the Windows Firewall rule \"Remote Desktop - User Mode (TCP-In)\".")),
+                    AllowedGroups = ["g-office", "g-admins"],
+                }, isNew: false, "Right now port 3389 (svchost, Remote Desktop Services): Open to everyone: allowed by the Windows Firewall rule \"Remote Desktop - User Mode (TCP-In)\".",
+                [
+                    new Core.Configuration.IpGroup { Id = "g-office", Name = "Office" },
+                    new Core.Configuration.IpGroup { Id = "g-admins", Name = "Admins at home" },
+                    new Core.Configuration.IpGroup { Id = "g-partners", Name = "EU partners" },
+                ])),
                 ("dialog-address", new Views.Dialogs.AddressDialog(whitelist: true)),
                 ("dialog-details", new Views.Dialogs.AddressDetailsWindow(services, "45.141.84.10")),
             })

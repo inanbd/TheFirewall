@@ -227,6 +227,12 @@ public sealed class ServiceClient(Dispatcher dispatcher) : IFirewallClient
 
     public Task<List<FeedInfoDto>> GetFeedsAsync() => Request<List<FeedInfoDto>>(IpcCommands.Feeds);
 
+    public Task<List<TheFirewall.Core.Networking.HostNameState>> GetHostNamesAsync() =>
+        Request<List<TheFirewall.Core.Networking.HostNameState>>(IpcCommands.IpGroupHosts);
+
+    public Task<IpGroupAddresses> ExpandIpGroupsAsync(IReadOnlyList<string> groupIds) =>
+        Request<IpGroupAddresses>(IpcCommands.IpGroupExpand, new IpGroupExpandRequest { GroupIds = [.. groupIds] });
+
     public Task<WfStatus> GetWindowsFirewallStatusAsync() => Request<WfStatus>(IpcCommands.WfStatus);
 
     public Task<List<WfRule>> GetWindowsFirewallRulesAsync() => Request<List<WfRule>>(IpcCommands.WfRules);

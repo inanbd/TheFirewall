@@ -21,6 +21,18 @@ public sealed partial class ListsViewModel(AppServices services) : PageViewModel
 
     public ObservableCollection<AddressEntry> Blacklist { get; } = [];
 
+    /// <summary>IP groups on the whitelist.</summary>
+    public ObservableCollection<IpGroup> WhitelistGroups { get; } = [];
+
+    /// <summary>IP groups that can still be added to the whitelist.</summary>
+    public ObservableCollection<IpGroup> OtherGroups { get; } = [];
+
+    [ObservableProperty]
+    public partial IpGroup? GroupToAdd { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasGroups { get; set; }
+
     [ObservableProperty]
     public partial string WhitelistRegex { get; set; } = string.Empty;
 
@@ -35,6 +47,15 @@ public sealed partial class ListsViewModel(AppServices services) : PageViewModel
         var settings = await Services.Settings.LoadAsync(force: true);
         Fill(Whitelist, settings.Whitelist);
         Fill(Blacklist, settings.Blacklist);
+        WhitelistGroups.Clear();
+        OtherGroups.Clear();
+        foreach (var group in settings.IpGroups.OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            (settings.WhitelistGroups.Contains(group.Id) ? WhitelistGroups : OtherGroups).Add(group);
+        }
+
+        GroupToAdd = OtherGroups.FirstOrDefault();
+        HasGroups = settings.IpGroups.Count > 0;
         WhitelistRegex = settings.WhitelistRegex;
         BlacklistRegex = settings.BlacklistRegex;
     }
@@ -112,6 +133,56 @@ public sealed partial class ListsViewModel(AppServices services) : PageViewModel
             await RefreshAsync();
         }
     }
+
+    [RelayCommand]
+    private async Task AddWhitelistGroupAsync()
+    {
+        var group = GroupToAdd;
+        if (group is null)
+        {
+            return;
+        }
+
+        if (!CanEdit)
+        {
+            UiDialogs.RequestElevation();
+            return;
+        }
+
+        if (await Services.Settings.SaveAsync(s =>
+            {
+                if (!s.WhitelistGroups.Contains(group.Id))
+                {
+                    s.WhitelistGroups.Add(group.Id);
+                }
+            }))
+        {
+            await RefreshAsync();
+        }
+    }
+
+    [RelayCommand]
+    private async Task RemoveWhitelistGroupAsync(IpGroup? group)
+    {
+        if (group is null || !UiDialogs.Confirm("Remove from the whitelist", $"Remove the IP group \"{group.Name}\" from the whitelist? Its addresses can be banned again."))
+        {
+            return;
+        }
+
+        if (!CanEdit)
+        {
+            UiDialogs.RequestElevation();
+            return;
+        }
+
+        if (await Services.Settings.SaveAsync(s => s.WhitelistGroups.Remove(group.Id)))
+        {
+            await RefreshAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void ManageGroups() => Services.Navigate?.Invoke("ip-groups");
 
     [RelayCommand]
     private async Task SavePatternsAsync()

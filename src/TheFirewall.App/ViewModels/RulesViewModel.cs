@@ -7,7 +7,7 @@ using TheFirewall.Core.Configuration;
 
 namespace TheFirewall.App.ViewModels;
 
-public sealed partial class RuleItem(CustomFirewallRule rule) : ObservableObject
+public sealed partial class RuleItem(CustomFirewallRule rule, IReadOnlyList<IpGroup>? groups = null) : ObservableObject
 {
     public CustomFirewallRule Rule { get; } = rule;
 
@@ -22,9 +22,9 @@ public sealed partial class RuleItem(CustomFirewallRule rule) : ObservableObject
     [ObservableProperty]
     public partial bool Enabled { get; set; } = rule.Enabled;
 
-    public string Summary => Describe(Rule);
+    public string Summary => Describe(Rule, groups);
 
-    public static string Describe(CustomFirewallRule r)
+    public static string Describe(CustomFirewallRule r, IReadOnlyList<IpGroup>? groups = null)
     {
         var parts = new List<string> { r.Direction == RuleDirection.Inbound ? "Incoming" : "Outgoing" };
         var protocol = r.Protocol switch
@@ -49,7 +49,8 @@ public sealed partial class RuleItem(CustomFirewallRule rule) : ObservableObject
         }
 
         parts.Add(protocol);
-        var addresses = r.RemoteAddresses.Split([',', ';', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var addresses = (groups ?? []).Where(g => r.RemoteGroups.Contains(g.Id)).Select(g => g.Name)
+            .Concat(r.RemoteAddresses.Split([',', ';', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToArray();
         parts.Add(addresses.Length switch
         {
             0 => r.Direction == RuleDirection.Inbound ? "from any address" : "to any address",
@@ -81,7 +82,7 @@ public sealed partial class RulesViewModel(AppServices services) : PageViewModel
         Rules.Clear();
         foreach (var rule in settings.CustomRules)
         {
-            Rules.Add(new RuleItem(rule));
+            Rules.Add(new RuleItem(rule, settings.IpGroups));
         }
     }
 
@@ -168,15 +169,18 @@ public sealed partial class RulesViewModel(AppServices services) : PageViewModel
             return;
         }
 
-        var editor = new RuleEditorWindow(rule, isNew) { Owner = System.Windows.Application.Current.MainWindow };
+        var groups = (await Services.Settings.LoadAsync()).IpGroups;
+        var editor = new RuleEditorWindow(rule, isNew, groups) { Owner = System.Windows.Application.Current.MainWindow };
         if (editor.ShowDialog() != true)
         {
             return;
         }
 
         var edited = editor.Result;
+        var newGroups = editor.NewGroups;
         if (await Services.Settings.SaveAsync(s =>
             {
+                s.IpGroups.AddRange(newGroups.Where(g => s.IpGroups.All(existing => existing.Id != g.Id)));
                 int index = s.CustomRules.FindIndex(r => r.Id == edited.Id);
                 if (index >= 0)
                 {

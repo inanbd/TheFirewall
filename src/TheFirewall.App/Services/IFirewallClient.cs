@@ -74,6 +74,13 @@ public interface IFirewallClient
 
     Task<List<FeedInfoDto>> GetFeedsAsync();
 
+    // ---- IP groups
+    /// <summary>Last lookups of the host names used in IP groups.</summary>
+    Task<List<TheFirewall.Core.Networking.HostNameState>> GetHostNamesAsync();
+
+    /// <summary>The addresses of IP groups right now (for writing them into a Windows Firewall rule).</summary>
+    Task<IpGroupAddresses> ExpandIpGroupsAsync(IReadOnlyList<string> groupIds);
+
     // ---- Windows Firewall itself
     Task<WfStatus> GetWindowsFirewallStatusAsync();
 
