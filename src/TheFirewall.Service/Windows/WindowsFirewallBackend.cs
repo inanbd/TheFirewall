@@ -24,6 +24,15 @@ internal sealed class WindowsFirewallBackend : IFirewallBackend
 
     public string Name => "Windows Defender Firewall";
 
+    /// <summary>Runs <paramref name="action"/> with the firewall policy object, holding the backend's lock.</summary>
+    internal T Use<T>(Func<INetFwPolicy2, T> action)
+    {
+        lock (sync)
+        {
+            return action(policy);
+        }
+    }
+
     public IReadOnlyList<string> GetRuleNames(string prefix)
     {
         var names = new List<string>();
@@ -101,7 +110,7 @@ internal sealed class WindowsFirewallBackend : IFirewallBackend
     }
 
     /// <summary>Reads a property that only INetFwRule3 (Windows 8 and later) has; empty when unavailable.</summary>
-    private static string Rule3(INetFwRule rule, Func<INetFwRule3, string?> read)
+    internal static string Rule3(INetFwRule rule, Func<INetFwRule3, string?> read)
     {
         try
         {
@@ -144,7 +153,7 @@ internal sealed class WindowsFirewallBackend : IFirewallBackend
     }
 
     /// <summary>Resolves names such as "@FirewallAPI.dll,-28502" or "@{Package?ms-resource://...}" to readable text.</summary>
-    private static string DisplayName(string? name)
+    internal static string DisplayName(string? name)
     {
         if (string.IsNullOrEmpty(name) || name[0] != '@')
         {

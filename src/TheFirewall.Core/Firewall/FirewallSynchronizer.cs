@@ -82,6 +82,13 @@ public sealed class FirewallSynchronizer(IFirewallBackend backend, FirewallDatab
         return result;
     }
 
+    /// <summary>Forgets what was written, so the next <see cref="Apply"/> rewrites every rule (e.g. after a configuration restore).</summary>
+    public void Forget()
+    {
+        hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        db.ReplaceRuleHashes(hashes);
+    }
+
     /// <summary>Deletes every rule that starts with the prefix.</summary>
     public int RemoveAll(string prefix)
     {

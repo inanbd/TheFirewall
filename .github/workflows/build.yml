@@ -247,6 +247,109 @@ jobs:
               $listener.Stop()
             }
 
+            Write-Host '3e. Windows Firewall page: rules, groups, profiles, logging and backups through the service.'
+            $wfTmp = Join-Path $env:RUNNER_TEMP 'wf'
+            New-Item -ItemType Directory -Force $wfTmp | Out-Null
+            function Invoke-Wf([string]$command, $payload = $null) {
+              $callArgs = @('call', $command)
+              if ($null -ne $payload) {
+                $file = Join-Path $wfTmp "$command.json"
+                $payload | ConvertTo-Json -Depth 10 | Set-Content $file -Encoding utf8
+                $callArgs += "@$file"
+              }
+              $out = & $svc @callArgs | Out-String
+              if ($LASTEXITCODE -ne 0) { throw "call $command failed ($LASTEXITCODE): $out" }
+              if ($out.Trim() -eq 'null') { return $null }
+              return ($out | ConvertFrom-Json)
+            }
+            function Assert-Changed($result, [int]$expected, [string]$what) {
+              if ($result.changed -ne $expected -or @($result.errors).Count -ne 0) { throw "$what changed $($result.changed) (expected $expected): $($result.errors -join '; ')" }
+            }
+            function Get-TwinPorts {
+              @(Get-NetFirewallRule -DisplayName 'TF CI twin' -ErrorAction SilentlyContinue | ForEach-Object {
+                $pf = $_ | Get-NetFirewallPortFilter
+                "$($pf.Protocol)/$($pf.LocalPort)/$($_.Action)/$($_.Enabled)"
+              } | Sort-Object)
+            }
+
+            try {
+              $status = Invoke-Wf 'wf.status'
+              $status.profiles | Format-Table profile, isActive, enabled, defaultInboundBlock, defaultOutboundBlock, notificationsDisabled, logDropped -AutoSize | Out-String | Write-Host
+              if (@($status.profiles).Count -ne 3) { throw 'Expected three network profiles.' }
+
+              $all = @(Invoke-Wf 'wf.rules')
+              Write-Host "   $($all.Count) rules in Windows Firewall, $(@($all | Where-Object isTheFirewall).Count) of them TheFirewall's"
+              if ($all.Count -lt 50) { throw 'Too few Windows Firewall rules were listed.' }
+
+              # Two rules with the same name, like Windows' own duplicates.
+              New-NetFirewallRule -DisplayName 'TF CI twin' -Direction Inbound -Action Block -Protocol TCP -LocalPort 45001 | Out-Null
+              New-NetFirewallRule -DisplayName 'TF CI twin' -Direction Inbound -Action Block -Protocol TCP -LocalPort 45002 | Out-Null
+              function Get-Twin([string]$port) { @(Invoke-Wf 'wf.rules' | Where-Object { $_.name -eq 'TF CI twin' -and $_.localPorts -eq $port })[0] }
+
+              Assert-Changed (Invoke-Wf 'wf.rules.enable' @{ keys = @((Get-Twin '45002').key); enabled = $false }) 1 'Turning one twin off'
+              $twins = Get-TwinPorts
+              Write-Host "   after turning one off: $twins"
+              if ("$twins" -ne 'TCP/45001/Block/True TCP/45002/Block/False') { throw "Only the chosen twin should be off: $twins" }
+
+              $edit = @{ key = (Get-Twin '45002').key; name = 'TF CI twin'; direction = 'Inbound'; action = 'Allow'; protocol = 6
+                         localPorts = '45003'; remoteAddresses = '198.51.100.0/24'; enabled = $true; profiles = 'All' }
+              Assert-Changed (Invoke-Wf 'wf.rule.save' $edit) 1 'Editing a rule in place'
+              $twins = Get-TwinPorts
+              Write-Host "   after editing: $twins"
+              if ("$twins" -ne 'TCP/45001/Block/True TCP/45003/Allow/True') { throw "Unexpected rules after the edit: $twins" }
+              $remote = "$((Get-NetFirewallRule -DisplayName 'TF CI twin' | Where-Object Action -eq 'Allow' | Get-NetFirewallAddressFilter).RemoteAddress)"
+              if ($remote -notmatch '198\.51\.100\.0') { throw "Remote addresses were not changed: $remote" }
+
+              $edit.key = (Get-Twin '45003').key; $edit.protocol = 17; $edit.localPorts = '45004'
+              Assert-Changed (Invoke-Wf 'wf.rule.save' $edit) 1 'Changing the protocol'
+              $twins = Get-TwinPorts
+              Write-Host "   after changing the protocol: $twins"
+              if ("$twins" -ne 'TCP/45001/Block/True UDP/45004/Allow/True') { throw "Unexpected rules after changing the protocol: $twins" }
+
+              Assert-Changed (Invoke-Wf 'wf.rules.delete' @{ keys = @((Get-Twin '45001').key) }) 1 'Deleting one twin'
+              $twins = Get-TwinPorts
+              if ("$twins" -ne 'UDP/45004/Allow/True') { throw "Deleting removed the wrong rule: $twins" }
+
+              Assert-Changed (Invoke-Wf 'wf.rule.save' @{ name = 'TF CI new'; direction = 'Outbound'; action = 'Block'; protocol = 6; remotePorts = '9'; enabled = $true; profiles = 'All' }) 1 'Creating a rule'
+              $new = Get-NetFirewallRule -DisplayName 'TF CI new' -ErrorAction SilentlyContinue
+              if (-not $new -or $new.Direction -ne 'Outbound' -or $new.Action -ne 'Block') { throw 'The new outbound block rule was not created.' }
+
+              New-NetFirewallRule -DisplayName 'TF CI grouped 1' -Group 'TF CI group' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 45010 | Out-Null
+              New-NetFirewallRule -DisplayName 'TF CI grouped 2' -Group 'TF CI group' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 45011 | Out-Null
+              Assert-Changed (Invoke-Wf 'wf.group.set' @{ group = 'TF CI group'; enabled = $false }) 1 'Turning a group off'
+              if (Get-NetFirewallRule -Group 'TF CI group' | Where-Object Enabled -eq 'True') { throw 'Turning the group off left rules on.' }
+              Assert-Changed (Invoke-Wf 'wf.group.set' @{ group = 'TF CI group'; enabled = $true }) 1 'Turning a group on'
+              if (Get-NetFirewallRule -Group 'TF CI group' | Where-Object Enabled -eq 'False') { throw 'Turning the group on left rules off.' }
+
+              $notifyBefore = (Get-NetFirewallProfile -Name Public).NotifyOnListen
+              $quiet = "$notifyBefore" -eq 'True'
+              Assert-Changed (Invoke-Wf 'wf.profiles.set' @{ profiles = 'Public'; notificationsDisabled = $quiet }) 1 'Changing notifications'
+              $notifyAfter = (Get-NetFirewallProfile -Name Public).NotifyOnListen
+              if ("$notifyAfter" -eq "$notifyBefore") { throw "Notifications did not change ($notifyBefore -> $notifyAfter)." }
+              Assert-Changed (Invoke-Wf 'wf.profiles.set' @{ profiles = 'Public'; notificationsDisabled = (-not $quiet) }) 1 'Restoring notifications'
+
+              $logBefore = (Get-NetFirewallProfile -Name Public).LogBlocked
+              Assert-Changed (Invoke-Wf 'wf.profiles.set' @{ profiles = 'All'; logDropped = $true }) 1 'Turning on logging'
+              if ("$((Get-NetFirewallProfile -Name Public).LogBlocked)" -ne 'True') { throw 'Logging of dropped connections was not turned on.' }
+              $log = Invoke-Wf 'wf.log' @{ limit = 50 }
+              Write-Host "   log: $($log.logPath), dropped logging $($log.loggingDropped), $(@($log.entries).Count) entries, error: $($log.error)"
+              if (-not $log.loggingDropped -or $log.error) { throw 'The firewall log was not reported correctly.' }
+              if ("$logBefore" -ne 'True') { Invoke-Wf 'wf.profiles.set' @{ profiles = 'All'; logDropped = $false } | Out-Null }
+
+              $backups = @(Invoke-Wf 'wf.backups')
+              Write-Host "   automatic backups so far: $($backups.Count) ($($backups[0].reason))"
+              if ($backups.Count -lt 1) { throw 'No automatic backup was made before the changes.' }
+              $manual = Invoke-Wf 'wf.backup.create'
+              Remove-NetFirewallRule -DisplayName 'TF CI twin'
+              $restore = Invoke-Wf 'wf.backup.restore' @{ fileName = $manual.fileName }
+              Assert-Changed $restore 1 'Restoring a backup'
+              if (-not (Get-NetFirewallRule -DisplayName 'TF CI twin' -ErrorAction SilentlyContinue)) { throw 'Restoring the backup did not bring the rule back.' }
+              if (-not (Get-NetFirewallRule -DisplayName 'TheFirewall_*' -ErrorAction SilentlyContinue)) { throw "TheFirewall's own rules are missing after the restore." }
+            }
+            finally {
+              Remove-NetFirewallRule -DisplayName 'TF CI twin', 'TF CI new', 'TF CI grouped 1', 'TF CI grouped 2' -ErrorAction SilentlyContinue
+            }
+
             Write-Host '4. Uninstalling removes the service and its firewall rules.'
             & $svc uninstall
             if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }

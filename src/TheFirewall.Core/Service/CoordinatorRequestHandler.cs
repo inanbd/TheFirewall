@@ -2,6 +2,7 @@ using System.Text.Json;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
 using TheFirewall.Core.Ipc;
+using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.Core.Service;
 
@@ -57,6 +58,20 @@ public sealed class CoordinatorRequestHandler(FirewallCoordinator coordinator) :
             case IpcCommands.ListeningPorts:
                 return await Task.Run(coordinator.GetListeningPorts, cancellationToken).ConfigureAwait(false);
 
+            // ---- Windows Firewall itself
+            case IpcCommands.WfStatus:
+                return await Task.Run(() => coordinator.Wf.GetStatus(), cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.WfRules:
+                return await Task.Run(() => coordinator.Wf.GetRules(), cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.WfLog:
+                return await Task.Run(() => coordinator.ReadWindowsFirewallLog((Read<WfLogRequest>(payload) ?? new WfLogRequest()).Limit), cancellationToken)
+                    .ConfigureAwait(false);
+
+            case IpcCommands.WfBackups:
+                return coordinator.Wf.GetBackups();
+
             // ---- Changes (the server only lets elevated clients get here)
             case IpcCommands.Ban:
                 coordinator.Ban(Require<BanRequest>(payload));
@@ -93,6 +108,48 @@ public sealed class CoordinatorRequestHandler(FirewallCoordinator coordinator) :
             case IpcCommands.SyncFirewall:
                 await coordinator.SyncFirewallAsync(cancellationToken).ConfigureAwait(false);
                 return coordinator.GetStatus();
+
+            case IpcCommands.WfSetProfiles:
+                return coordinator.WindowsFirewallChanged(await Task.Run(() => coordinator.Wf.SetProfiles(Require<WfProfileChange>(payload)), cancellationToken)
+                    .ConfigureAwait(false), "network profile settings changed");
+
+            case IpcCommands.WfSaveRule:
+            {
+                var edit = Require<WfRuleEdit>(payload);
+                return coordinator.WindowsFirewallChanged(await Task.Run(() => coordinator.Wf.SaveRule(edit), cancellationToken).ConfigureAwait(false),
+                    string.IsNullOrEmpty(edit.Key) ? $"rule \"{edit.Name}\" created" : $"rule \"{edit.Name}\" changed");
+            }
+
+            case IpcCommands.WfEnableRules:
+            {
+                var request = Require<WfRuleEnableRequest>(payload);
+                return coordinator.WindowsFirewallChanged(await Task.Run(() => coordinator.Wf.SetEnabled(request), cancellationToken).ConfigureAwait(false),
+                    $"{request.Keys.Count} rule(s) turned {(request.Enabled ? "on" : "off")}");
+            }
+
+            case IpcCommands.WfDeleteRules:
+            {
+                var request = Require<WfRuleDeleteRequest>(payload);
+                return coordinator.WindowsFirewallChanged(await Task.Run(() => coordinator.Wf.DeleteRules(request), cancellationToken).ConfigureAwait(false),
+                    $"{request.Keys.Count} rule(s) deleted");
+            }
+
+            case IpcCommands.WfSetGroup:
+            {
+                var request = Require<WfGroupRequest>(payload);
+                return coordinator.WindowsFirewallChanged(await Task.Run(() => coordinator.Wf.SetGroup(request), cancellationToken).ConfigureAwait(false),
+                    $"rule group turned {(request.Enabled ? "on" : "off")}");
+            }
+
+            case IpcCommands.WfCreateBackup:
+                return await Task.Run(() => coordinator.Wf.CreateBackup("Made by hand"), cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.WfRestoreBackup:
+                return await coordinator.RestoreWindowsFirewallAsync(Require<WfBackupRequest>(payload).FileName, cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.WfDeleteBackup:
+                coordinator.Wf.DeleteBackup(Require<WfBackupRequest>(payload).FileName);
+                return null;
 
             default:
                 throw new IpcException($"Unknown command '{command}'.", IpcErrorCodes.NotFound);

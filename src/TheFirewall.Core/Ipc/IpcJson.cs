@@ -86,6 +86,18 @@ public static class IpcCommands
     public const string RefreshFeeds = "feeds.refresh";
     public const string SyncFirewall = "firewall.sync";
     public const string ListeningPorts = "ports.listening";
+    public const string WfStatus = "wf.status";
+    public const string WfRules = "wf.rules";
+    public const string WfLog = "wf.log";
+    public const string WfBackups = "wf.backups";
+    public const string WfSetProfiles = "wf.profiles.set";
+    public const string WfSaveRule = "wf.rule.save";
+    public const string WfEnableRules = "wf.rules.enable";
+    public const string WfDeleteRules = "wf.rules.delete";
+    public const string WfSetGroup = "wf.group.set";
+    public const string WfCreateBackup = "wf.backup.create";
+    public const string WfRestoreBackup = "wf.backup.restore";
+    public const string WfDeleteBackup = "wf.backup.delete";
 
     /// <summary>Server push: a new <see cref="Data.ActivityEntry"/>.</summary>
     public const string EventActivity = "event.activity";
@@ -103,5 +115,6 @@ public static class IpcCommands
     public static readonly IReadOnlySet<string> AdminCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         Ban, Unban, ClearBans, ImportBans, SaveSettings, SetProtection, UpdateGeo, RefreshFeeds, SyncFirewall,
+        WfSetProfiles, WfSaveRule, WfEnableRules, WfDeleteRules, WfSetGroup, WfCreateBackup, WfRestoreBackup, WfDeleteBackup,
     };
 }

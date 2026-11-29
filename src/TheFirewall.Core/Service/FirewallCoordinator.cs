@@ -13,6 +13,7 @@ using TheFirewall.Core.Ipc;
 using TheFirewall.Core.Monitoring;
 using TheFirewall.Core.Networking;
 using TheFirewall.Core.Ports;
+using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.Core.Service;
 
@@ -643,6 +644,52 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             logger.LogWarning(ex, "Unable to add countries to earlier activity");
             return 0;
         }
+    }
+
+    /// <summary>Manages Windows Firewall itself (profiles, every rule, log, backups); set by the Windows service.</summary>
+    public IWindowsFirewallManager? WindowsFirewall { get; set; }
+
+    internal IWindowsFirewallManager Wf => WindowsFirewall ?? throw new IpcException("Windows Firewall cannot be managed on this system.");
+
+    /// <summary>Recent Windows Firewall log entries, with the country of the remote address.</summary>
+    public WfLogResponse ReadWindowsFirewallLog(int limit)
+    {
+        var response = Wf.ReadLog(Math.Clamp(limit, 1, 5000));
+        var database = geo;
+        if (database is not null)
+        {
+            foreach (var entry in response.Entries)
+            {
+                entry.Country ??= database.Lookup(entry.RemoteAddress);
+            }
+        }
+
+        return response;
+    }
+
+    /// <summary>Records a Windows Firewall change in the activity feed and returns the result unchanged.</summary>
+    public WfChangeResult WindowsFirewallChanged(WfChangeResult result, string what)
+    {
+        if (result.Changed > 0)
+        {
+            Engine.Log(ActivityType.Info, $"Windows Firewall: {what}.");
+        }
+
+        return result;
+    }
+
+    /// <summary>Restores a Windows Firewall backup, then writes TheFirewall's own rules again.</summary>
+    public async Task<WfChangeResult> RestoreWindowsFirewallAsync(string fileName, CancellationToken cancellationToken)
+    {
+        var result = await Task.Run(() => Wf.RestoreBackup(fileName), cancellationToken).ConfigureAwait(false);
+        if (result.Errors.Count == 0)
+        {
+            synchronizer?.Forget();
+            await SyncFirewallAsync(cancellationToken).ConfigureAwait(false);
+            Engine.Log(ActivityType.Info, $"Windows Firewall: configuration restored from the backup {fileName}.");
+        }
+
+        return result;
     }
 
     /// <summary>Reads listening ports and Windows Firewall rules; set by the Windows service.</summary>

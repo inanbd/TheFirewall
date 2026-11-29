@@ -41,6 +41,10 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
                 [sink => new WindowsEventLogMonitor(sink, loggerFactory.CreateLogger<WindowsEventLogMonitor>())],
                 loggerFactory, http, ServiceConstants.Version);
             coordinator.PortInspector = new WindowsPortInspector(backend);
+            var coordinatorRef = coordinator;
+            coordinator.WindowsFirewall = new WindowsFirewallManager(backend, paths,
+                () => Core.Firewall.FirewallPlanner.SanitizePrefix(coordinatorRef.Settings.General.FirewallRulePrefix),
+                loggerFactory.CreateLogger<WindowsFirewallManager>());
 
             await coordinator.StartAsync(stoppingToken).ConfigureAwait(false);
 

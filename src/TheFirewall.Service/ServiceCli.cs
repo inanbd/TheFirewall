@@ -15,7 +15,7 @@ namespace TheFirewall.Service;
 [SupportedOSPlatform("windows")]
 internal static class ServiceCli
 {
-    public static readonly string[] Verbs = ["install", "uninstall", "start", "stop", "status", "check", "activity", "ports", "export-settings", "import-settings", "configure", "remove-rules", "register-tray", "unregister-tray", "cleanup", "help", "--help", "-h", "/?"];
+    public static readonly string[] Verbs = ["install", "uninstall", "start", "stop", "status", "check", "activity", "ports", "export-settings", "import-settings", "call", "configure", "remove-rules", "register-tray", "unregister-tray", "cleanup", "help", "--help", "-h", "/?"];
 
     /// <summary>
     /// Service permissions: the Windows defaults plus "start" for interactive users, so the app can start a stopped
@@ -33,7 +33,7 @@ internal static class ServiceCli
             return 0;
         }
 
-        if (verb is not ("status" or "check" or "activity" or "ports" or "export-settings") && !IsElevated())
+        if (verb is not ("status" or "check" or "activity" or "ports" or "export-settings" or "call") && !IsElevated())
         {
             Console.Error.WriteLine("This command must be run as administrator.");
             return 5;
@@ -54,6 +54,8 @@ internal static class ServiceCli
                 "ports" => ShowPorts(),
                 "export-settings" or "import-settings" when args.Length < 2 => Usage($"Usage: TheFirewall.Service.exe {verb} <file.json>"),
                 "export-settings" => ExportSettings(args[1]),
+                "call" when args.Length < 2 => Usage("Usage: TheFirewall.Service.exe call <command> [json | @file.json]"),
+                "call" => Call(args[1], args.Length > 2 ? args[2] : null),
                 "import-settings" => ImportSettings(args[1]),
                 "remove-rules" => RemoveRules(),
                 "register-tray" => RegisterTray(args.Length > 1 ? args[1] : Path.Combine(AppContext.BaseDirectory, "TheFirewall.exe")),
@@ -89,6 +91,8 @@ internal static class ServiceCli
               ports              List the ports programs listen on and whether each can be reached.
               export-settings <file>   Save the service's settings to a JSON file.
               import-settings <file>   Apply settings from a JSON file (e.g. to set up another server the same way).
+              call <command> [json | @file]   Send a command to the service and print its JSON reply (for scripts),
+                                 e.g. call wf.status, call wf.rules, call wf.backup.create.
               remove-rules       Delete every firewall rule created by TheFirewall.
               register-tray      Start the tray app for every user at sign-in (Task Scheduler).
               unregister-tray    Remove the sign-in task.
@@ -225,6 +229,22 @@ internal static class ServiceCli
         Console.Error.WriteLine(text);
         return 1;
     }
+
+    private static int Call(string command, string? payload) => RunClient(async client =>
+    {
+        System.Text.Json.JsonElement? body = null;
+        if (!string.IsNullOrWhiteSpace(payload))
+        {
+            var text = payload.StartsWith('@') ? await File.ReadAllTextAsync(payload[1..]) : payload;
+            body = System.Text.Json.JsonDocument.Parse(text).RootElement.Clone();
+        }
+
+        var response = await client.RequestAsync<System.Text.Json.JsonElement?>(command, body);
+        Console.WriteLine(response is { } reply
+            ? System.Text.Json.JsonSerializer.Serialize(reply, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })
+            : "null");
+        return 0;
+    });
 
     private static int ExportSettings(string path) => RunClient(async client =>
     {
