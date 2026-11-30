@@ -509,6 +509,50 @@ jobs:
             finally {
               $marked | Unblock-File
             }
+
+            Write-Host '6. Updates: the check reads the latest release from GitHub, and a portable copy updates itself from a zip.'
+            $checkFile = Join-Path $env:RUNNER_TEMP 'update-check.json'
+            $p = Start-Process $app -ArgumentList @('--check-update', "`"$checkFile`"") -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw '--check-update timed out' }
+            $check = Get-Content $checkFile -Raw | ConvertFrom-Json
+            Write-Host "   this build $($check.current) ($($check.installKind)); latest release $($check.latest): $($check.outcome) $($check.error)"
+            if ($check.installKind -ne 'Portable') { throw 'A copy that was not installed with the MSI was not recognised as portable.' }
+            if ($check.outcome -eq 'Failed' -and $check.error -notmatch 'limiting') { throw "The update check failed: $($check.error)" }
+            if ($check.outcome -ne 'Failed') {
+              if (-not $check.latest) { throw 'The latest release was not read.' }
+              foreach ($url in $check.installer, $check.portable, $check.checksums) {
+                if ($url -notmatch '^https://github\.com/inanbd/TheFirewall/releases/download/') { throw "Unexpected download address: $url" }
+              }
+            }
+
+            Invoke-EnsureService 'before-update'
+            $updateZip = Join-Path $env:RUNNER_TEMP 'update-test.zip'
+            $staging = Join-Path $env:RUNNER_TEMP 'update-test'
+            New-Item -ItemType Directory -Force $staging | Out-Null
+            Copy-Item $svc $staging
+            Set-Content (Join-Path $staging 'update-marker.txt') 'updated by CI'
+            Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $updateZip -Force
+            $resultFile = Join-Path $env:ProgramData 'TheFirewall\updates\update-result.json'
+            Remove-Item $resultFile -ErrorAction SilentlyContinue
+            $p = Start-Process $app -ArgumentList @('--apply-update', "`"$updateZip`"", '--update-version', '1.0.999', '--no-relaunch') -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw '--apply-update did not hand over to the update script' }
+            if ($p.ExitCode -ne 0) { throw "--apply-update failed with exit code $($p.ExitCode)" }
+            $deadline = (Get-Date).AddMinutes(3)
+            while (-not (Test-Path $resultFile) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+            $updateLog = Join-Path $env:ProgramData 'TheFirewall\updates\update.log'
+            if (Test-Path $updateLog) { Get-Content $updateLog | ForEach-Object { Write-Host "   | $_" } }
+            if (-not (Test-Path $resultFile)) { throw 'The update script did not finish within 3 minutes.' }
+            $update = Get-Content $resultFile -Raw | ConvertFrom-Json
+            Write-Host "   update result: ok=$($update.ok) $($update.message)"
+            if (-not $update.ok) { throw "The portable update failed: $($update.message)" }
+            if (-not (Test-Path (Join-Path $dir 'update-marker.txt'))) { throw 'The files were not replaced.' }
+            (Get-Service TheFirewall).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+            $acl = (Get-Acl (Join-Path $env:ProgramData 'TheFirewall\updates')).Access | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique
+            Write-Host "   update folder writable by: $($acl -join ', ')"
+            if ($acl | Where-Object { $_ -notmatch 'SYSTEM|Administrators' }) { throw "The update folder is open to others: $acl" }
+            Remove-Item (Join-Path $dir 'update-marker.txt')
+            & $svc uninstall
+            if ($LASTEXITCODE -ne 0) { throw "uninstall after the update test failed ($LASTEXITCODE)" }
             Write-Host 'End-to-end test passed.'
           }
           finally {

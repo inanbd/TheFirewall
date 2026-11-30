@@ -54,6 +54,20 @@ public partial class App : Application
             return;
         }
 
+        if (Argument(e, "--check-update") is { } checkOutput)
+        {
+            // Headless: ask GitHub for the latest release and write what was found to a file (used by CI).
+            _ = CheckUpdateHeadlessAsync(checkOutput);
+            return;
+        }
+
+        if (Argument(e, "--apply-update") is { } package)
+        {
+            // Headless: install an update from a file already on disk (used by CI to test the update script).
+            Shutdown(ApplyUpdateHeadless(package, Argument(e, "--update-version") ?? AppUpdater.CurrentVersion.ToString(3), relaunch: !args.Contains("--no-relaunch")));
+            return;
+        }
+
 
         DispatcherUnhandledException += OnUnhandledException;
         Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/TheFirewall;component/Themes/Derived.xaml", UriKind.Relative) });
@@ -100,6 +114,77 @@ public partial class App : Application
         if (!IsDemo)
         {
             _ = EnsureServiceAtStartupAsync();
+            ShowUpdateResult();
+        }
+    }
+
+    /// <summary>The value after an option, e.g. the file in "--check-update result.json".</summary>
+    private static string? Argument(StartupEventArgs e, string option)
+    {
+        var index = Array.FindIndex(e.Args, a => a.Equals(option, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 && index + 1 < e.Args.Length ? e.Args[index + 1] : null;
+    }
+
+    /// <summary>After an update TheFirewall opens again; say whether it worked.</summary>
+    private void ShowUpdateResult()
+    {
+        if (AppUpdater.TakeResult() is not { } result)
+        {
+            return;
+        }
+
+        if (result.Ok)
+        {
+            tray?.ShowNotification("TheFirewall was updated", $"You now have version {AppUpdater.CurrentVersion.ToString(3)}.", warning: false);
+        }
+        else
+        {
+            UiDialogs.Error("The update did not finish", result.Message + $"\n\nDetails are in {AppUpdater.LogFile}.");
+        }
+    }
+
+    private async Task CheckUpdateHeadlessAsync(string output)
+    {
+        int exitCode = 0;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var result = await AppUpdater.CheckAsync(timeout.Token);
+            await File.WriteAllTextAsync(output, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                current = AppUpdater.CurrentVersion.ToString(3),
+                installKind = AppUpdater.DetectInstallKind().ToString(),
+                outcome = result.Outcome.ToString(),
+                latest = result.Release?.Version.ToString(3),
+                installer = result.Release?.Installer?.Url,
+                portable = result.Release?.Portable?.Url,
+                checksums = result.Release?.Checksums?.Url,
+                error = result.Error,
+            }));
+            exitCode = result.Outcome == Core.Updates.UpdateCheckOutcome.Failed ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            LogError(ex);
+            exitCode = 2;
+        }
+
+        Shutdown(exitCode);
+    }
+
+    private static int ApplyUpdateHeadless(string package, string version, bool relaunch)
+    {
+        try
+        {
+            var kind = AppUpdater.DetectInstallKind();
+            var staged = AppUpdater.StagePackage(Path.GetFullPath(package), version);
+            AppUpdater.StartInstall(staged, kind, version, relaunch);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            LogError(ex);
+            return 1;
         }
     }
 

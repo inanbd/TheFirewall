@@ -75,6 +75,21 @@ public sealed partial class SettingsViewModel : PageViewModel
     [ObservableProperty] public partial bool EnsureLogonFailureAuditing { get; set; }
     [ObservableProperty] public partial bool WhitelistOpensAllPorts { get; set; }
 
+    // ---- Updates
+    public string AppVersionText => $"TheFirewall {AppUpdater.CurrentVersion.ToString(3)}" +
+                                    (Client.IsDemo ? string.Empty : AppUpdater.DetectInstallKind() == Core.Updates.InstallKind.Installer ? " (installed)" : " (portable)");
+    [ObservableProperty] public partial string UpdateStatus { get; set; } = "Click Check for updates to see whether a newer version is available.";
+    [ObservableProperty] public partial bool UpdateStatusIsError { get; set; }
+    [ObservableProperty] public partial bool IsCheckingForUpdates { get; set; }
+    [ObservableProperty] public partial bool IsUpdating { get; set; }
+    [ObservableProperty] public partial double UpdateProgress { get; set; }
+    [ObservableProperty] public partial Core.Updates.ReleaseInfo? AvailableUpdate { get; set; }
+    [ObservableProperty] public partial string? UpdateNotes { get; set; }
+
+    public bool HasUpdate => AvailableUpdate is not null;
+
+    partial void OnAvailableUpdateChanged(Core.Updates.ReleaseInfo? value) => OnPropertyChanged(nameof(HasUpdate));
+
     // ---- App
     [ObservableProperty] public partial string Theme { get; set; } = "System";
     [ObservableProperty] public partial bool TrayAtSignIn { get; set; }
@@ -254,6 +269,134 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     [RelayCommand]
     private void OpenTemporaryAccess() => Services.Navigate?.Invoke("temporary-access");
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        IsCheckingForUpdates = true;
+        UpdateStatusIsError = false;
+        UpdateStatus = "Checking GitHub for a newer version…";
+        AvailableUpdate = null;
+        UpdateNotes = null;
+        try
+        {
+            Core.Updates.UpdateCheckResult result;
+            if (Client.IsDemo)
+            {
+                await Task.Delay(600);
+                result = new Core.Updates.UpdateCheckResult(Core.Updates.UpdateCheckOutcome.Available, DemoRelease());
+            }
+            else
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                result = await AppUpdater.CheckAsync(timeout.Token);
+            }
+
+            switch (result.Outcome)
+            {
+                case Core.Updates.UpdateCheckOutcome.Available:
+                    var release = result.Release!;
+                    AvailableUpdate = release;
+                    UpdateNotes = Core.Updates.ReleaseNotes.ToPlainText(release.Notes);
+                    UpdateStatus = $"TheFirewall {release.Version.ToString(3)} is available" +
+                                   (release.PublishedUtc is { } published ? $" (released {published.ToLocalTime():d MMM yyyy})." : ".");
+                    break;
+                case Core.Updates.UpdateCheckOutcome.UpToDate:
+                    UpdateStatus = $"You have the latest version ({AppUpdater.CurrentVersion.ToString(3)}). Checked {DateTime.Now:t}.";
+                    break;
+                default:
+                    UpdateStatusIsError = true;
+                    UpdateStatus = result.Error ?? "The check did not work.";
+                    break;
+            }
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UpdateNowAsync()
+    {
+        if (AvailableUpdate is not { } release || IsUpdating)
+        {
+            return;
+        }
+
+        if (Client.IsDemo)
+        {
+            UiDialogs.Info("Demo mode", $"In demo mode nothing is downloaded or installed. In the real app, TheFirewall {release.Version.ToString(3)} would be installed now.");
+            return;
+        }
+
+        if (!Elevation.IsElevated)
+        {
+            UiDialogs.RequestElevation();
+            return;
+        }
+
+        var kind = AppUpdater.DetectInstallKind();
+        if (!UiDialogs.Confirm($"Update to {release.Version.ToString(3)}",
+                $"TheFirewall {release.Version.ToString(3)} will be downloaded from GitHub and checked against its published checksum, then " +
+                (kind == Core.Updates.InstallKind.Installer ? "installed with its installer. " : $"copied over the files in {AppUpdater.AppDirectory}. ") +
+                "This window closes, the protection service restarts (protection pauses for under a minute), and TheFirewall opens again when it's done.\n\n" +
+                "Settings, bans and history are kept. Update now?"))
+        {
+            return;
+        }
+
+        IsUpdating = true;
+        UpdateStatusIsError = false;
+        try
+        {
+            UpdateStatus = "Downloading…";
+            var progress = new Progress<double>(p =>
+            {
+                UpdateProgress = p * 100;
+                UpdateStatus = $"Downloading… {p:P0}";
+            });
+            var package = await AppUpdater.DownloadAsync(release, kind, progress, CancellationToken.None);
+            UpdateStatus = "Installing. TheFirewall will open again in a moment…";
+            AppUpdater.StartInstall(package, kind, release.Version.ToString(3));
+            await Task.Delay(500);
+            ((App)Application.Current).ExitApplication();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Net.Http.HttpRequestException
+                                       or TaskCanceledException or System.ComponentModel.Win32Exception)
+        {
+            UpdateStatusIsError = true;
+            UpdateStatus = "The update was not installed: " + ex.Message;
+            IsUpdating = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenReleasePage()
+    {
+        var url = AvailableUpdate?.PageUrl is { Length: > 0 } page ? page : $"https://github.com/{Core.Updates.UpdateChecker.Repository}/releases";
+        if (Core.Updates.UpdateChecker.IsTrustedDownload(url) || url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+    }
+
+    private static Core.Updates.ReleaseInfo DemoRelease() => new()
+    {
+        Version = new Version(AppUpdater.CurrentVersion.Major, AppUpdater.CurrentVersion.Minor, AppUpdater.CurrentVersion.Build + 1),
+        Tag = $"v{AppUpdater.CurrentVersion.Major}.{AppUpdater.CurrentVersion.Minor}.{AppUpdater.CurrentVersion.Build + 1}",
+        PublishedUtc = DateTimeOffset.UtcNow.AddDays(-1),
+        Notes = """
+            TheFirewall adds a **security checklist** and **updates from Settings**.
+
+            ## New
+            - Check for updates in Settings, and update with one click.
+            - People on the temporary access page can add their address to the whitelist.
+
+            ## Fixed
+            - Codes pasted with spaces work on the access page.
+            """,
+    };
 
     [RelayCommand]
     private async Task ToggleTrayAtSignInAsync()
