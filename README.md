@@ -36,7 +36,13 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
   add open them for the address they are on, for a while. They sign in on a small HTTPS page with their name and a
   code from an authenticator app on their phone (Microsoft Authenticator, Google Authenticator, 1Password…), pick the
   ports you allowed and how long, and only their address gets in until the time is up. Wrong codes count as failed
-  logins, so guessing gets an address banned.
+  logins, so guessing gets an address banned. If you allow it in Settings, they can also put their address (or another
+  one) on the whitelist, with a time limit or without.
+- **Security checklist** – a score and a list of common Windows weaknesses, each with a button that fixes it:
+  Windows Firewall off or allowing everything, Remote Desktop without Network Level Authentication, open to everyone or
+  on its default port, file sharing, databases or remote management reachable from the internet, SMB1, no account
+  lockout, short passwords, the built-in Administrator's well-known name and the Guest account. Fixes that could lock
+  someone out explain exactly what happens and must be confirmed.
 - **IP groups** – save addresses under a name ("Office", "Admins at home"): IP addresses, CIDR blocks, ranges, host
   names (looked up every 5 minutes, so a home connection with a changing address keeps working) and whole countries.
   Use the same group on several ports, on the whitelist and in firewall rules; change it once and everything follows.
@@ -55,6 +61,9 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 - **Live activity feed and dashboard** – charts, top attacking countries, user names tried, targeted services.
 - **Tray icon** – green (protected), amber (paused), red (needs attention), grey (service not running), with
   notifications when addresses are banned and quick pause/resume.
+- **Updates when you want them** – Settings → Check for updates shows the new version and what's new; Update now
+  downloads it from GitHub, checks its SHA-256 checksum, installs it (MSI or portable) and opens TheFirewall again.
+  TheFirewall never checks or updates by itself.
 - **Import / export** settings and bans, run your own scripts on ban/unban/sign-in, CSV export.
 - **Secure by design** – the service runs as LocalSystem; the app always runs as administrator and talks to it over
   an ACL-protected named pipe that only accepts changes from elevated administrators.
@@ -69,8 +78,10 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 | ![Windows Firewall: on/off and defaults for each network type](docs/screenshots/windows-firewall.png) | ![Windows Firewall: every rule, with search and filters](docs/screenshots/windows-firewall-rules.png) |
 | ![Windows Firewall log with country flags](docs/screenshots/windows-firewall-log.png) | ![Editing any Windows Firewall rule](docs/screenshots/windows-firewall-rule-editor.png) |
 | ![Temporary access: people, what is open now, and the access page](docs/screenshots/temporary-access.png) | ![Setting up a person's authenticator app with a QR code](docs/screenshots/temporary-access-code.png) |
+| ![Security checklist with a score and a fix for every issue](docs/screenshots/security-checklist.png) | ![A risky fix explains what happens before it is applied](docs/screenshots/security-fix.png) |
 | ![IP groups: named addresses, host names and countries](docs/screenshots/ip-groups.png) | ![Editing an IP group](docs/screenshots/ip-group-editor.png) |
 | ![Login monitors](docs/screenshots/login-monitors.png) | ![Custom login monitor with tester](docs/screenshots/custom-monitor.png) |
+| ![Check for updates and update with one click](docs/screenshots/updates.png) | ![Settings](docs/screenshots/settings.png) |
 | ![Country blocking](docs/screenshots/countries.png) | ![Firewall rules](docs/screenshots/firewall-rules.png) |
 
 The temporary access page as people see it on their phone:
@@ -118,6 +129,13 @@ change settings, `ports` lists the ports programs listen on and who can reach th
 `import-settings <file>` copy the settings from one server to another, and `call <command> [json]` sends any command
 to the service for scripting (for example `call wf.status` or `call wf.backup.create`).
 
+## Updating
+
+Open **Settings → Updates → Check for updates**. When a newer version is out, TheFirewall shows what's new; **Update
+now** downloads the installer (or the portable zip for a portable copy) from this project's GitHub releases, checks it
+against the release's `SHA256SUMS.txt`, closes, installs it, restarts the protection service and opens again. Settings,
+bans and history are kept. Versions before 1.0.8 don't have the button yet, so update those once by hand.
+
 ## How it works
 
 ```
@@ -150,6 +168,10 @@ Data lives in `%ProgramData%\TheFirewall` (`settings.json`, `thefirewall.db`, lo
 4. To connect, they open `https://your-server:8443`, enter their name and the current code, choose what to open and
    for how long (up to the longest time you set), and connect. **Close now** ends it early; you can also close any
    opening from the app, turn a person off or give them a new code.
+5. Optional: in **Settings → Temporary access page**, turn on **Let people add addresses to the whitelist**. After
+   signing in, people then also see their address with a time limit (the one you choose there) and a note, which they
+   can change: another address or a block of up to 256 addresses, and no time limit. Entries with a time limit are
+   removed when it is up; the Allow & block lists page shows who added each one.
 
 Codes change every 30 seconds and each works only once; an address gets 5 tries a minute, and wrong codes count as
 failed logins. Only the address the request came from is let in, only to the ports you allowed. The secrets are
