@@ -86,6 +86,11 @@ public static class IpcCommands
     public const string RefreshFeeds = "feeds.refresh";
     public const string SyncFirewall = "firewall.sync";
     public const string ListeningPorts = "ports.listening";
+    public const string AccessStatus = "access.status";
+    public const string AccessCertificates = "access.certificates";
+    public const string AccessAddUser = "access.user.add";
+    public const string AccessResetUser = "access.user.reset";
+    public const string AccessRevoke = "access.grant.revoke";
     public const string IpGroupHosts = "ipgroups.hosts";
     public const string IpGroupExpand = "ipgroups.expand";
     public const string WfStatus = "wf.status";
@@ -117,6 +122,7 @@ public static class IpcCommands
     public static readonly IReadOnlySet<string> AdminCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         Ban, Unban, ClearBans, ImportBans, SaveSettings, SetProtection, UpdateGeo, RefreshFeeds, SyncFirewall,
+        AccessAddUser, AccessResetUser, AccessRevoke, AccessCertificates,
         WfSetProfiles, WfSaveRule, WfEnableRules, WfDeleteRules, WfSetGroup, WfCreateBackup, WfRestoreBackup, WfDeleteBackup,
     };
 }

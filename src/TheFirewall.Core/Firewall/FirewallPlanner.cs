@@ -29,6 +29,9 @@ public sealed class FirewallPlanInput
     /// <summary>Merged address ranges of the given countries; null when the country database is not available.</summary>
     public Func<IReadOnlyCollection<string>, IReadOnlyList<IPAddressRange>?>? CountryRangeLookup { get; init; }
 
+    /// <summary>Open temporary accesses: their addresses may use the ports they opened.</summary>
+    public IReadOnlyList<Access.AccessGrant> AccessGrants { get; init; } = [];
+
     /// <summary>Last known addresses of a host name used in an IP group; null when unknown.</summary>
     public Func<string, IReadOnlyList<System.Net.IPAddress>?>? HostLookup { get; init; }
 }
@@ -166,6 +169,19 @@ public static class FirewallPlanner
             AddPortRules(plan, prefix, port, input, protectedRanges);
         }
 
+        // ---- Temporary access page (HTTPS)
+        if (settings.Access.Enabled && settings.Access.Port is >= 1 and <= 65535)
+        {
+            plan.Rules.Add(new FirewallRuleSpec
+            {
+                Name = prefix + "AccessPage",
+                Description = "TheFirewall's temporary access page (HTTPS). Wrong codes are banned like failed logins.",
+                Action = RuleAction.Allow,
+                Protocol = RuleProtocol.Tcp,
+                LocalPorts = settings.Access.Port.ToString(CultureInfo.InvariantCulture),
+            });
+        }
+
         return plan;
     }
 
@@ -201,6 +217,23 @@ public static class FirewallPlanner
                     // Without the country database the allowed countries are unknown: keep the port open rather than lock them out.
                     access = PortAccess.Everyone;
                 }
+            }
+        }
+
+        // Temporary access: people who proved who they are on the access page may use the port from their address.
+        if (port.AllowTemporaryAccess && access != PortAccess.Everyone)
+        {
+            var granted = input.AccessGrants.Where(g => g.PortIds.Contains(port.Id) && System.Net.IPAddress.TryParse(g.Address, out _))
+                .Select(g => IPAddressRange.Single(System.Net.IPAddress.Parse(g.Address))).ToList();
+            if (granted.Count > 0)
+            {
+                if (access == PortAccess.Nobody)
+                {
+                    access = PortAccess.Restricted;
+                    allowed = [];
+                }
+
+                allowed.AddRange(granted);
             }
         }
 

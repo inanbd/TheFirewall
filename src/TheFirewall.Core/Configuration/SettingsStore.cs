@@ -93,6 +93,15 @@ public sealed class SettingsStore(string path, ILogger logger)
         s.SourceOverrides ??= new Dictionary<string, SourceOverride>(StringComparer.OrdinalIgnoreCase);
         s.CustomSources ??= [];
         s.CountryBlocking ??= new CountryBlockingSettings();
+        s.Access ??= new AccessSettings();
+        s.Access.Users ??= [];
+        s.Access.CertificateThumbprint = new string((s.Access.CertificateThumbprint ?? string.Empty).Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        s.Access.MaxMinutes = Math.Clamp(s.Access.MaxMinutes, 5, 7 * 24 * 60);
+        s.Access.DefaultMinutes = Math.Clamp(s.Access.DefaultMinutes, 5, s.Access.MaxMinutes);
+        foreach (var user in s.Access.Users)
+        {
+            user.Name = (user.Name ?? string.Empty).Trim();
+        }
         s.ThreatFeeds ??= [];
         s.Notifications ??= new NotificationSettings();
         s.Actions ??= new ActionSettings();
@@ -150,6 +159,7 @@ public sealed class SettingsStore(string path, ILogger logger)
         EnsureUniqueIds(s.CustomRules, r => r.Id, (r, id) => r.Id = id);
         EnsureUniqueIds(s.Ports, r => r.Id, (r, id) => r.Id = id);
         EnsureUniqueIds(s.IpGroups, g => g.Id, (g, id) => g.Id = id);
+        EnsureUniqueIds(s.Access.Users, u => u.Id, (u, id) => u.Id = id);
         foreach (var group in s.IpGroups)
         {
             group.Name = (group.Name ?? string.Empty).Trim();
@@ -197,6 +207,31 @@ public sealed class SettingsStore(string path, ILogger logger)
         {
             feed.RefreshHours = Math.Clamp(feed.RefreshHours, 1, 24 * 30);
             feed.MaxEntries = Math.Clamp(feed.MaxEntries, 1, 1_000_000);
+        }
+    }
+
+    private static void ValidateAccess(List<string> errors, FirewallSettings s)
+    {
+        var access = s.Access;
+        if (access.Port is < 1 or > 65535)
+        {
+            errors.Add("Temporary access: the page's port must be between 1 and 65535.");
+        }
+
+        if (access.Enabled && s.Ports.Any(p => p.AllowTemporaryAccess && p.Protocol != RuleProtocol.Udp &&
+                                               Ports.PortReachability.PortListContains(p.Ports, access.Port)))
+        {
+            errors.Add($"Temporary access: port {access.Port} is used by the access page itself; choose another port for the page.");
+        }
+
+        foreach (var user in access.Users.Where(u => u.Name.Length == 0))
+        {
+            errors.Add($"Temporary access: person {user.Id} needs a name.");
+        }
+
+        foreach (var duplicate in access.Users.Where(u => u.Name.Length > 0).GroupBy(u => u.Name, StringComparer.CurrentCultureIgnoreCase).Where(g => g.Count() > 1))
+        {
+            errors.Add($"Temporary access: two people are called '{duplicate.Key}'; names must be different because they are typed on the access page.");
         }
     }
 
@@ -352,6 +387,7 @@ public sealed class SettingsStore(string path, ILogger logger)
         }
 
         ValidateGroups(errors, s.IpGroups);
+        ValidateAccess(errors, s);
 
         foreach (var source in s.CustomSources)
         {

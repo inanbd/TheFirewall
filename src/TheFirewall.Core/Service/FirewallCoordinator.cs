@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using TheFirewall.Core.Access;
 using TheFirewall.Core.Actions;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
@@ -57,6 +58,8 @@ public sealed class FirewallCoordinator : IAsyncDisposable
     private (string Key, List<IPAddressRange> Ranges)? countryCache;
     private readonly Dictionary<string, List<IPAddressRange>> portCountryCache = new(StringComparer.Ordinal);
     private HostNameResolver? hosts;
+    private AccessSecretStore? accessSecrets;
+    private AccessGrantStore? accessGrants;
     private string? lastPortStateKey;
     private int ruleCount;
     private int blockedEntries;
@@ -124,6 +127,11 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         feeds = new ThreatFeedService(paths.FeedsDirectory, http, loggerFactory.CreateLogger<ThreatFeedService>(), time);
         feeds.LoadCache(settings.ThreatFeeds);
         hosts = new HostNameResolver(Path.Combine(paths.DataDirectory, "hostnames.json"), loggerFactory.CreateLogger<HostNameResolver>(), time);
+        accessSecrets = new AccessSecretStore(Path.Combine(paths.DataDirectory, "secure", "access-secrets.json"),
+            loggerFactory.CreateLogger<AccessSecretStore>(), SecureFile);
+        accessGrants = new AccessGrantStore(Path.Combine(paths.DataDirectory, "access-grants.json"), loggerFactory.CreateLogger<AccessGrantStore>());
+        accessSecrets.Prune(settings.Access.Users.Select(u => u.Id));
+        Access = new AccessGate(() => settings, accessSecrets, accessGrants, time, Submit, OnAccessOpened, OnAccessClosed);
         ApplyWhitelistGroups();
 
         engine.ActivityAdded += entry => ActivityPublished?.Invoke(entry);
@@ -480,6 +488,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             settings = newSettings;
             Engine.UpdateSettings(newSettings);
             ApplyWhitelistGroups();
+            ApplyAccessSettings(previous, newSettings);
             ConfigureMonitors();
             var newHosts = IpGroups.HostNames(newSettings).Except(IpGroups.HostNames(previous), StringComparer.OrdinalIgnoreCase).Any();
             if (newHosts)
@@ -603,6 +612,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
                 PreviousBanChunks = lastBanChunks,
                 Now = now,
                 TimeZone = time.LocalTimeZone,
+                AccessGrants = accessGrants?.Active(now) ?? [],
                 CountryRangeLookup = GetPortCountryRanges,
                 HostLookup = hosts is null ? null : hosts.Lookup,
             });
@@ -771,6 +781,113 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         var ranges = geo.GetRanges(country.Countries);
         countryCache = (key, ranges);
         return ranges;
+    }
+
+    // ------------------------------------------------------------------ Temporary access
+
+    /// <summary>Checks codes on the access page and opens ports; set up by <see cref="StartAsync"/>.</summary>
+    public AccessGate? Access { get; private set; }
+
+    /// <summary>Restricts who may read a file with secrets (set by the Windows service before starting).</summary>
+    public Action<string>? SecureFile { get; set; }
+
+    /// <summary>The web server of the access page (set by the Windows service).</summary>
+    public IAccessPageHost? AccessHost { get; set; }
+
+    /// <summary>Raised after settings were saved, so the access page can restart when its settings changed.</summary>
+    public event Action<FirewallSettings>? SettingsSaved;
+
+    private AccessSecretStore Secrets => accessSecrets ?? throw new IpcException("The service is still starting.");
+
+    public AccessStatus GetAccessStatus()
+    {
+        var s = settings;
+        var host = AccessHost;
+        return new AccessStatus
+        {
+            Enabled = s.Access.Enabled,
+            Port = s.Access.Port,
+            Running = host?.Running ?? false,
+            Error = host?.Error ?? (host is null && s.Access.Enabled ? "The access page is only available on Windows." : null),
+            Certificate = host?.Certificate,
+            Urls = host?.Urls ?? [],
+            Grants = accessGrants?.Active(time.GetUtcNow()) ?? [],
+            UsersWithSecret = [.. Secrets.UserIds],
+        };
+    }
+
+    public List<AccessCertificateInfo> GetAccessCertificates() => AccessHost?.ListCertificates() ?? [];
+
+    /// <summary>Adds a person and creates their authenticator secret (shown once).</summary>
+    public async Task<AccessUserSecret> AddAccessUserAsync(AccessUserRequest request, CancellationToken cancellationToken)
+    {
+        var name = request.Name.Trim();
+        var copy = SettingsStore.Clone(settings);
+        var user = new AccessUser { Name = name };
+        copy.Access.Users.Add(user);
+        var result = await SaveSettingsAsync(copy, cancellationToken).ConfigureAwait(false);
+        if (!result.Saved)
+        {
+            throw new IpcException(string.Join(" ", result.Errors));
+        }
+
+        return CreateSecret(user);
+    }
+
+    /// <summary>Gives a person a new authenticator secret; the old one stops working.</summary>
+    public AccessUserSecret ResetAccessUser(AccessUserRequest request)
+    {
+        var user = settings.Access.Users.FirstOrDefault(u => u.Id == request.UserId) ?? throw new IpcException("That person no longer exists.", IpcErrorCodes.NotFound);
+        Engine.Log(ActivityType.Info, $"Temporary access: {user.Name} got a new authenticator code; the old one no longer works.");
+        return CreateSecret(user);
+    }
+
+    private AccessUserSecret CreateSecret(AccessUser user)
+    {
+        var secret = Secrets.CreateSecret(user.Id);
+        return new AccessUserSecret
+        {
+            UserId = user.Id,
+            Name = user.Name,
+            Secret = secret,
+            OtpAuthUri = Totp.OtpAuthUri($"TheFirewall {Environment.MachineName}", user.Name, secret),
+        };
+    }
+
+    public AccessGrant RevokeAccess(AccessGrantRequest request) =>
+        Access?.Revoke(request.GrantId) ?? throw new IpcException("That access has already ended.", IpcErrorCodes.NotFound);
+
+    private void OnAccessOpened(AccessGrant grant)
+    {
+        var until = TimeZoneInfo.ConvertTime(grant.ExpiresUtc, time.LocalTimeZone).ToString("g", CultureInfo.CurrentCulture);
+        Engine.Log(ActivityType.Info, $"Temporary access: {grant.UserName} opened {string.Join(", ", grant.PortNames)} for {grant.Address} until {until}.");
+
+        // The person proved who they are, so an earlier ban of their address (e.g. mistyped passwords) is lifted.
+        Engine.Unban([grant.Address], $"Temporary access by {grant.UserName}");
+        _ = Task.Run(() => SyncFirewallAsync(shutdown.Token), CancellationToken.None);
+    }
+
+    private void OnAccessClosed(AccessGrant grant)
+    {
+        Engine.Log(ActivityType.Info, $"Temporary access for {grant.UserName} ({grant.Address}) was closed.");
+        _ = Task.Run(() => SyncFirewallAsync(shutdown.Token), CancellationToken.None);
+    }
+
+    /// <summary>Closes accesses of people who were removed or turned off, or of everyone when the feature is turned off.</summary>
+    private void ApplyAccessSettings(FirewallSettings previous, FirewallSettings next)
+    {
+        accessSecrets?.Prune(next.Access.Users.Select(u => u.Id));
+        var allowedUsers = next.Access.Enabled ? next.Access.Users.Where(u => u.Enabled).Select(u => u.Id).ToHashSet() : [];
+        var allowedPorts = next.Ports.Where(p => p.AllowTemporaryAccess).Select(p => p.Id).ToHashSet();
+        foreach (var grant in accessGrants?.Active(time.GetUtcNow()) ?? [])
+        {
+            if (!allowedUsers.Contains(grant.UserId) || !grant.PortIds.Any(allowedPorts.Contains))
+            {
+                Access?.Revoke(grant.Id);
+            }
+        }
+
+        SettingsSaved?.Invoke(next);
     }
 
     private static bool PortNeedsCountries(PortRule port) => port.Access == PortAccess.Restricted && port.AllowedCountries.Count > 0;
@@ -945,6 +1062,11 @@ public sealed class FirewallCoordinator : IAsyncDisposable
                 }
 
                 int expired = Engine.RunHousekeeping();
+                foreach (var ended in accessGrants?.RemoveExpired(time.GetUtcNow()) ?? [])
+                {
+                    Engine.Log(ActivityType.Info, $"Temporary access for {ended.UserName} ({ended.Address}) ended.");
+                    expired++;
+                }
 
                 // Port schedules and temporary openings: re-apply the rules when a port opens or closes by itself.
                 bool portsChanged = settings.Ports.Count > 0 &&

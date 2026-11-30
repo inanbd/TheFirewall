@@ -117,6 +117,9 @@ public sealed class PortRule
 
     public PortSchedule Schedule { get; set; } = new();
 
+    /// <summary>People may open this port for their own address for a while from the temporary access page.</summary>
+    public bool AllowTemporaryAccess { get; set; }
+
     /// <summary>When set and in the future, the port is open to everyone until then, whatever the other settings say.</summary>
     public DateTimeOffset? OpenUntilUtc { get; set; }
 

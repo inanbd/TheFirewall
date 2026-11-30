@@ -47,6 +47,9 @@ public sealed class FirewallSettings
 
     public CountryBlockingSettings CountryBlocking { get; set; } = new();
 
+    /// <summary>The temporary access page: people open chosen ports for their current address with an authenticator code.</summary>
+    public AccessSettings Access { get; set; } = new();
+
     public List<ThreatFeed> ThreatFeeds { get; set; } = ThreatFeed.CreateDefaults();
 
     public NotificationSettings Notifications { get; set; } = new();

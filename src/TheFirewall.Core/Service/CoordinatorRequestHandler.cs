@@ -58,6 +58,21 @@ public sealed class CoordinatorRequestHandler(FirewallCoordinator coordinator) :
             case IpcCommands.ListeningPorts:
                 return await Task.Run(coordinator.GetListeningPorts, cancellationToken).ConfigureAwait(false);
 
+            case IpcCommands.AccessStatus:
+                return coordinator.GetAccessStatus();
+
+            case IpcCommands.AccessCertificates:
+                return await Task.Run(coordinator.GetAccessCertificates, cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.AccessAddUser:
+                return await coordinator.AddAccessUserAsync(Require<Access.AccessUserRequest>(payload), cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.AccessResetUser:
+                return coordinator.ResetAccessUser(Require<Access.AccessUserRequest>(payload));
+
+            case IpcCommands.AccessRevoke:
+                return coordinator.RevokeAccess(Require<Access.AccessGrantRequest>(payload));
+
             case IpcCommands.IpGroupHosts:
                 return coordinator.GetHostNames();
 
