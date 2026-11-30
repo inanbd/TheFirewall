@@ -783,6 +783,242 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         return ranges;
     }
 
+    // ------------------------------------------------------------------ Security checklist
+
+    /// <summary>Reads and changes Windows security settings (set by the Windows service).</summary>
+    public Security.ISecurityInspector? SecurityInspector { get; set; }
+
+    private Security.SecurityReport? lastSecurityReport;
+    private readonly SemaphoreSlim securityLock = new(1, 1);
+
+    /// <summary>The security checklist: the last result when it is less than 10 minutes old, unless asked to check again.</summary>
+    public async Task<Security.SecurityReport> GetSecurityReportAsync(bool refresh, CancellationToken cancellationToken)
+    {
+        await securityLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!refresh && lastSecurityReport is { } last && time.GetUtcNow() - last.CheckedUtc < TimeSpan.FromMinutes(10))
+            {
+                return last;
+            }
+
+            var facts = await Task.Run(GatherSecurityFacts, cancellationToken).ConfigureAwait(false);
+            lastSecurityReport = Security.SecurityChecklist.Evaluate(facts, time.GetUtcNow());
+            return lastSecurityReport;
+        }
+        finally
+        {
+            securityLock.Release();
+        }
+    }
+
+    private Security.SecurityFacts GatherSecurityFacts()
+    {
+        var os = SecurityInspector?.Gather() ?? new Security.OsSecurityFacts { Problems = ["Windows settings can only be checked on Windows."] };
+        List<WfProfileStatus>? profiles = null;
+        try
+        {
+            if (WindowsFirewall is { } wf && wf.GetStatus() is { Error: null } status)
+            {
+                profiles = status.Profiles;
+            }
+        }
+        catch (Exception ex)
+        {
+            os.Problems.Add("Windows Firewall could not be read: " + ex.Message);
+        }
+
+        var listening = GetListeningPorts();
+        if (listening.Error is { } error)
+        {
+            os.Problems.Add(error);
+        }
+
+        var s = settings;
+        return new Security.SecurityFacts
+        {
+            Os = os,
+            FirewallProfiles = profiles,
+            ProtectionEnabled = s.ProtectionEnabled,
+            ListeningPorts = listening.Ports,
+            TemporaryAccessReady = s.Access.Enabled && accessSecrets is { } secrets &&
+                                   s.Access.Users.Any(u => u.Enabled && secrets.UserIds.Contains(u.Id)),
+        };
+    }
+
+    /// <summary>Applies the fix for one check, records it in the activity feed and checks everything again.</summary>
+    public async Task<Security.SecurityFixResult> FixSecurityAsync(Security.SecurityFixRequest request, CancellationToken cancellationToken)
+    {
+        var report = await GetSecurityReportAsync(refresh: true, cancellationToken).ConfigureAwait(false);
+        var check = report.Checks.FirstOrDefault(c => c.Id == request.CheckId)
+                    ?? throw new IpcException("That check no longer exists. Check again.", IpcErrorCodes.NotFound);
+        string message;
+        try
+        {
+            message = await ApplySecurityFixAsync(check, request.Value, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new IpcException(ex.Message);
+        }
+
+        Engine.Log(ActivityType.Info, $"Security checklist: {message}");
+        var after = await GetSecurityReportAsync(refresh: true, cancellationToken).ConfigureAwait(false);
+        return new Security.SecurityFixResult { Message = message, Report = after };
+    }
+
+    private async Task<string> ApplySecurityFixAsync(Security.SecurityCheck check, string? value, CancellationToken cancellationToken)
+    {
+        switch (check.Id)
+        {
+            case "firewall-on":
+            case "firewall-inbound":
+            {
+                var status = await Task.Run(Wf.GetStatus, cancellationToken).ConfigureAwait(false);
+                bool on = check.Id == "firewall-on";
+                var profiles = status.Profiles.Where(p => on ? !p.Enabled : !p.DefaultInboundBlock)
+                    .Aggregate(WfProfile.None, (all, p) => all | p.Profile);
+                if (profiles == WfProfile.None)
+                {
+                    return on ? "Windows Firewall was already on." : "Incoming connections were already blocked by default.";
+                }
+
+                var change = on ? new WfProfileChange { Profiles = profiles, Enabled = true } : new WfProfileChange { Profiles = profiles, DefaultInboundBlock = true };
+                var result = WindowsFirewallChanged(await Task.Run(() => Wf.SetProfiles(change), cancellationToken).ConfigureAwait(false),
+                    on ? "turned on by the security checklist" : "incoming connections blocked by default by the security checklist");
+                if (result.Errors.Count > 0)
+                {
+                    throw new InvalidOperationException(string.Join(" ", result.Errors));
+                }
+
+                return on ? $"Windows Firewall turned on for {profiles}." : $"Incoming connections are now blocked by default for {profiles}.";
+            }
+
+            case "protection":
+                await SetProtectionAsync(true, cancellationToken).ConfigureAwait(false);
+                return "Protection resumed.";
+
+            case "rdp-exposed":
+            {
+                if (check.Fix?.OpensPage is not null)
+                {
+                    throw new InvalidOperationException("Set up temporary access first, so you can still get in once Remote Desktop is closed.");
+                }
+
+                var port = SecurityInspector?.Gather().RdpPort ?? Security.SecurityChecklist.DefaultRdpPort;
+                await ClosePortAsync("Remote Desktop", RuleProtocol.Any, port, allowTemporaryAccess: true, cancellationToken).ConfigureAwait(false);
+                return $"Remote Desktop (port {port}) closed; it can be opened from the temporary access page.";
+            }
+
+            case var id when id.StartsWith("exposed-", StringComparison.Ordinal) &&
+                             int.TryParse(id["exposed-".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out var exposedPort):
+            {
+                var service = Security.SecurityChecklist.RiskyServices.First(r => r.Port == exposedPort);
+                await ClosePortAsync(service.Name, service.Protocol == "UDP" ? RuleProtocol.Udp : RuleProtocol.Tcp, exposedPort, allowTemporaryAccess: false, cancellationToken)
+                    .ConfigureAwait(false);
+                return $"{service.Name} (port {exposedPort}) closed to everyone but the local network and the whitelist.";
+            }
+
+            case "rdp-port":
+                return await MoveRdpPortAsync(value, cancellationToken).ConfigureAwait(false);
+
+            case "rdp-nla" or "lockout" or "password-length" or "admin-name" or "guest" or "smb1" or "audit-logon":
+            {
+                var inspector = SecurityInspector ?? throw new InvalidOperationException("This can only be changed on Windows.");
+                return await Task.Run(() => inspector.Fix(check.Id, value), cancellationToken).ConfigureAwait(false);
+            }
+
+            default:
+                throw new InvalidOperationException("There is nothing to fix for this check.");
+        }
+    }
+
+    /// <summary>Sets a port on the Ports page to closed (adding it when it isn't there yet).</summary>
+    private async Task ClosePortAsync(string name, RuleProtocol protocol, int port, bool allowTemporaryAccess, CancellationToken cancellationToken)
+    {
+        var copy = SettingsStore.Clone(settings);
+        var text = port.ToString(CultureInfo.InvariantCulture);
+        var existing = copy.Ports.FirstOrDefault(p => FirewallPlanner.NormalizePorts(p.Ports) == text &&
+                                                      (protocol == RuleProtocol.Any || p.Protocol == protocol || p.Protocol == RuleProtocol.Any));
+        if (existing is null)
+        {
+            existing = new PortRule { Name = name, Protocol = protocol, Ports = text };
+            copy.Ports.Add(existing);
+        }
+
+        existing.Access = PortAccess.Nobody;
+        existing.OpenUntilUtc = null;
+        existing.Schedule.Enabled = false;
+        existing.AllowTemporaryAccess |= allowTemporaryAccess;
+        var saved = await SaveSettingsAsync(copy, cancellationToken).ConfigureAwait(false);
+        if (!saved.Saved)
+        {
+            throw new InvalidOperationException(string.Join(" ", saved.Errors));
+        }
+    }
+
+    /// <summary>
+    /// Moves Remote Desktop to another port: allows the new port in Windows Firewall (with the address limits of the
+    /// current Remote Desktop rule), moves the Ports page entries, then changes the port and restarts Remote Desktop.
+    /// </summary>
+    private async Task<string> MoveRdpPortAsync(string? value, CancellationToken cancellationToken)
+    {
+        var inspector = SecurityInspector ?? throw new InvalidOperationException("This can only be changed on Windows.");
+        int current = inspector.Gather().RdpPort ?? Security.SecurityChecklist.DefaultRdpPort;
+        var listening = GetListeningPorts().Ports;
+        if (Security.SecurityChecklist.CheckRdpPort(value, current, listening, settings.Access.Enabled ? settings.Access.Port : null) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
+        int port = int.Parse(value!.Trim(), CultureInfo.InvariantCulture);
+        var text = port.ToString(CultureInfo.InvariantCulture);
+        var currentText = current.ToString(CultureInfo.InvariantCulture);
+
+        // Keep the same address limits as Windows' own Remote Desktop rule for the old port.
+        var rules = await Task.Run(Wf.GetRules, cancellationToken).ConfigureAwait(false);
+        var model = rules.FirstOrDefault(r => r.Enabled && r.Direction == RuleDirection.Inbound && r.Action == RuleAction.Allow &&
+                                              r.Protocol == WfProtocols.Tcp && r.LocalPorts == currentText);
+        foreach (var (protocol, label) in new[] { (WfProtocols.Tcp, "TCP"), (WfProtocols.Udp, "UDP") })
+        {
+            var result = await Task.Run(() => Wf.SaveRule(new WfRuleEdit
+            {
+                Name = $"Remote Desktop on port {text} ({label}-In)",
+                Description = $"Added by TheFirewall's security checklist when Remote Desktop moved from port {currentText} to {text}.",
+                Direction = RuleDirection.Inbound,
+                Action = RuleAction.Allow,
+                Protocol = protocol,
+                LocalPorts = text,
+                RemoteAddresses = model?.RemoteAddresses is { Length: > 0 } scope ? scope : "*",
+                Profiles = model?.Profiles is { } profiles && profiles != WfProfile.None ? profiles : WfProfile.All,
+                Enabled = true,
+            }), cancellationToken).ConfigureAwait(false);
+            if (result.Errors.Count > 0)
+            {
+                throw new InvalidOperationException("The new port could not be allowed in Windows Firewall: " + string.Join(" ", result.Errors));
+            }
+        }
+
+        var copy = SettingsStore.Clone(settings);
+        var moved = copy.Ports.Where(p => FirewallPlanner.NormalizePorts(p.Ports) == currentText).ToList();
+        foreach (var entry in moved)
+        {
+            entry.Ports = text;
+        }
+
+        if (moved.Count > 0)
+        {
+            var saved = await SaveSettingsAsync(copy, cancellationToken).ConfigureAwait(false);
+            if (!saved.Saved)
+            {
+                throw new InvalidOperationException(string.Join(" ", saved.Errors));
+            }
+        }
+
+        var done = await Task.Run(() => inspector.Fix("rdp-port", text), cancellationToken).ConfigureAwait(false);
+        return done + (moved.Count > 0 ? $" The Ports page entries for port {currentText} now use port {text}." : string.Empty);
+    }
+
     // ------------------------------------------------------------------ Temporary access
 
     /// <summary>Checks codes on the access page and opens ports; set up by <see cref="StartAsync"/>.</summary>

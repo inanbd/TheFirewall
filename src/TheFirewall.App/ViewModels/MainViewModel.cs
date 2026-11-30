@@ -36,6 +36,7 @@ public sealed partial class MainViewModel : ObservableObject
             new SourcesViewModel(services),
             new CountriesViewModel(services),
             new FeedsViewModel(services),
+            new SecurityViewModel(services),
         ];
         FooterPages =
         [

@@ -790,6 +790,94 @@ public sealed class DemoClient : IFirewallClient
         return Task.CompletedTask;
     }
 
+    // ---- Security checklist
+    private readonly TheFirewall.Core.Security.SecurityFacts securityFacts = new()
+    {
+        Os = new TheFirewall.Core.Security.OsSecurityFacts
+        {
+            RdpEnabled = true,
+            RdpPort = 3389,
+            RdpNlaRequired = true,
+            LockoutThreshold = 0,
+            MinPasswordLength = 8,
+            AdminName = "Administrator",
+            AdminEnabled = true,
+            GuestEnabled = false,
+            Smb1Enabled = false,
+            LogonFailureAudited = true,
+        },
+        FirewallProfiles =
+        [
+            new TheFirewall.Core.WindowsFirewall.WfProfileStatus { Profile = TheFirewall.Core.WindowsFirewall.WfProfile.Domain, Enabled = true },
+            new TheFirewall.Core.WindowsFirewall.WfProfileStatus { Profile = TheFirewall.Core.WindowsFirewall.WfProfile.Private, Enabled = true },
+            new TheFirewall.Core.WindowsFirewall.WfProfileStatus { Profile = TheFirewall.Core.WindowsFirewall.WfProfile.Public, Enabled = true },
+        ],
+        ListeningPorts =
+        [
+            new TheFirewall.Core.Ports.ListeningPort { Protocol = "TCP", Port = 3389, Exposure = TheFirewall.Core.Ports.PortExposure.OpenToSome, ExposureText = "Only Office, Admins at home and United States can connect" },
+            new TheFirewall.Core.Ports.ListeningPort { Protocol = "TCP", Port = 445, Exposure = TheFirewall.Core.Ports.PortExposure.LocalOnly },
+            new TheFirewall.Core.Ports.ListeningPort { Protocol = "TCP", Port = 3306, ProcessName = "mysqld", Exposure = TheFirewall.Core.Ports.PortExposure.Open },
+        ],
+        TemporaryAccessReady = true,
+    };
+
+    public Task<TheFirewall.Core.Security.SecurityReport> GetSecurityReportAsync(bool refresh)
+    {
+        securityFacts.ProtectionEnabled = settings.ProtectionEnabled;
+        return Task.FromResult(TheFirewall.Core.Security.SecurityChecklist.Evaluate(securityFacts, DateTimeOffset.UtcNow));
+    }
+
+    public async Task<TheFirewall.Core.Security.SecurityFixResult> FixSecurityAsync(string checkId, string? value)
+    {
+        var os = securityFacts.Os;
+        string message;
+        switch (checkId)
+        {
+            case "lockout":
+                os.LockoutThreshold = TheFirewall.Core.Security.SecurityChecklist.RecommendedLockoutThreshold;
+                os.LockoutDurationMinutes = TheFirewall.Core.Security.SecurityChecklist.RecommendedLockoutMinutes;
+                message = "Accounts are now locked after 10 wrong passwords (demo).";
+                break;
+            case "password-length":
+                os.MinPasswordLength = TheFirewall.Core.Security.SecurityChecklist.RecommendedPasswordLength;
+                message = "New passwords now need at least 12 characters (demo).";
+                break;
+            case "admin-name":
+                if (TheFirewall.Core.Security.SecurityChecklist.CheckAccountName(value) is { } problem)
+                {
+                    throw new InvalidOperationException(problem);
+                }
+
+                os.AdminName = value!.Trim();
+                message = $"The Administrator account is now called \"{os.AdminName}\" (demo).";
+                break;
+            case "rdp-port":
+                if (TheFirewall.Core.Security.SecurityChecklist.CheckRdpPort(value, os.RdpPort ?? 3389, securityFacts.ListeningPorts, 8443) is { } portProblem)
+                {
+                    throw new InvalidOperationException(portProblem);
+                }
+
+                os.RdpPort = int.Parse(value!, System.Globalization.CultureInfo.InvariantCulture);
+                securityFacts.ListeningPorts[0].Port = os.RdpPort.Value;
+                message = $"Remote Desktop moved to port {os.RdpPort} (demo).";
+                break;
+            case "exposed-3306":
+                securityFacts.ListeningPorts[2].Exposure = TheFirewall.Core.Ports.PortExposure.LocalOnly;
+                message = "MySQL / MariaDB closed (demo).";
+                break;
+            case "protection":
+                await SetProtectionAsync(true);
+                message = "Protection resumed.";
+                break;
+            default:
+                message = "Fixed (demo).";
+                break;
+        }
+
+        AddActivityInternal(new ActivityEntry { TimeUtc = DateTimeOffset.UtcNow, Type = ActivityType.Info, Message = "Security checklist: " + message }, true);
+        return new TheFirewall.Core.Security.SecurityFixResult { Message = message, Report = await GetSecurityReportAsync(true) };
+    }
+
     private DemoWindowsFirewall? windowsFirewall;
 
     private DemoWindowsFirewall WindowsFirewall => windowsFirewall ??= new DemoWindowsFirewall(new Random(7));

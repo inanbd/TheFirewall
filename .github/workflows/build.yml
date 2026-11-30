@@ -488,6 +488,66 @@ jobs:
             & $svc export-settings $accessFile | Out-Null
             if ((Get-Content $accessFile -Raw | ConvertFrom-Json).whitelist | Where-Object { $_.value -eq '198.51.100.77' }) { throw 'The CI whitelist entry was left behind.' }
 
+            Write-Host '3h. Security checklist: every check is read, and the fixes change Windows.'
+            $securityFile = Join-Path $env:RUNNER_TEMP 'security.json'
+            function Invoke-Security([string]$command, [string]$json) {
+              Set-Content $securityFile $json -Encoding utf8
+              $out = & $svc call $command "@$securityFile" 2>&1 | Out-String
+              if ($LASTEXITCODE -ne 0) { throw "$command failed: $out" }
+              $out | ConvertFrom-Json
+            }
+            function Invoke-Fix([string]$id, [string]$value) {
+              $json = if ($value) { '{"checkId":"' + $id + '","value":"' + $value + '"}' } else { '{"checkId":"' + $id + '"}' }
+              $result = Invoke-Security 'security.fix' $json
+              $after = $result.report.checks | Where-Object id -eq $id
+              Write-Host "   fix $id -> $($result.message) [now $($after.state)]"
+              $after
+            }
+            $report = Invoke-Security 'security.check' '{"refresh":true}'
+            $report.checks | ForEach-Object { Write-Host ("   {0,-18} {1,-14} {2}" -f $_.id, $_.state, $_.finding) }
+            $report.problems | ForEach-Object { Write-Host "   could not read: $_" }
+            Write-Host "   score $($report.score), $($report.issues) issue(s)"
+            foreach ($id in 'firewall-on', 'firewall-inbound', 'protection', 'audit-logon', 'smb1', 'lockout', 'password-length', 'admin-name', 'guest', 'rdp-nla', 'rdp-port') {
+              $c = $report.checks | Where-Object id -eq $id
+              if (-not $c) { throw "The check $id is missing." }
+              if ($c.state -eq 'Unknown') { throw "The check $id could not be read: $($c.finding)" }
+            }
+
+            foreach ($id in 'lockout', 'password-length', 'guest', 'smb1', 'audit-logon') {
+              $after = Invoke-Fix $id
+              if ($after.state -ne 'Passed') { throw "$id is still $($after.state) after its fix: $($after.finding)" }
+            }
+            $lockout = (net accounts | Select-String 'Lockout threshold').ToString()
+            Write-Host "   net accounts: $lockout"
+            if ($lockout -notmatch '\b10\b') { throw 'The lockout threshold is not 10.' }
+
+            $rdpKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+            $nlaBefore = (Get-ItemProperty $rdpKey).UserAuthentication
+            [void](Invoke-Fix 'rdp-nla')
+            if ((Get-ItemProperty $rdpKey).UserAuthentication -ne 1) { throw 'Network Level Authentication was not required.' }
+            Set-ItemProperty $rdpKey UserAuthentication $nlaBefore
+
+            [void](Invoke-Fix 'rdp-port' '3390')
+            if ((Get-ItemProperty $rdpKey).PortNumber -ne 3390) { throw 'The Remote Desktop port was not changed.' }
+            $newRule = Get-NetFirewallRule -DisplayName 'Remote Desktop on port 3390 (TCP-In)' -ErrorAction SilentlyContinue
+            if (-not $newRule -or "$(($newRule | Get-NetFirewallPortFilter).LocalPort)" -ne '3390') { throw 'The new Remote Desktop port was not allowed in Windows Firewall.' }
+            Start-Sleep -Seconds 10
+            [void](Invoke-Fix 'rdp-port' '3389')
+            if ((Get-ItemProperty $rdpKey).PortNumber -ne 3389) { throw 'The Remote Desktop port was not changed back.' }
+            Remove-NetFirewallRule -DisplayName 'Remote Desktop on port 3390 (TCP-In)', 'Remote Desktop on port 3390 (UDP-In)', 'Remote Desktop on port 3389 (TCP-In)', 'Remote Desktop on port 3389 (UDP-In)' -ErrorAction SilentlyContinue
+
+            $admin = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-21-*-500' }
+            if ($admin.Name -eq $env:USERNAME) {
+              Write-Host "   (not renaming $($admin.Name): it is the account this test runs as)"
+            }
+            else {
+              $after = Invoke-Fix 'admin-name' 'tf-ci-owner'
+              if ($after.state -ne 'Passed' -or (Get-LocalUser -SID $admin.SID).Name -ne 'tf-ci-owner') { throw 'The Administrator account was not renamed.' }
+              Rename-LocalUser -SID $admin.SID -NewName $admin.Name
+            }
+            $activity = & $svc activity 80 | Out-String
+            if ($activity -notmatch 'Security checklist:') { throw 'The fixes were not recorded in the activity feed.' }
+
             Write-Host '4. Uninstalling removes the service and its firewall rules.'
             & $svc uninstall
             if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }

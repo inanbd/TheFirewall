@@ -276,4 +276,10 @@ public sealed class ServiceClient(Dispatcher dispatcher) : IFirewallClient
         Request<AccessUserSecret>(IpcCommands.AccessResetUser, new AccessUserRequest { UserId = userId });
 
     public Task RevokeAccessAsync(string grantId) => Client.RequestAsync(IpcCommands.AccessRevoke, new AccessGrantRequest { GrantId = grantId });
+
+    public Task<TheFirewall.Core.Security.SecurityReport> GetSecurityReportAsync(bool refresh) =>
+        Request<TheFirewall.Core.Security.SecurityReport>(IpcCommands.SecurityCheck, new TheFirewall.Core.Security.SecurityCheckRequest { Refresh = refresh });
+
+    public Task<TheFirewall.Core.Security.SecurityFixResult> FixSecurityAsync(string checkId, string? value) =>
+        Request<TheFirewall.Core.Security.SecurityFixResult>(IpcCommands.SecurityFix, new TheFirewall.Core.Security.SecurityFixRequest { CheckId = checkId, Value = value });
 }

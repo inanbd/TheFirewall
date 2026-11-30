@@ -53,6 +53,19 @@ internal static class ScreenshotRunner
                     firewall.SelectedTab = 0;
                 }
 
+                if (page is SettingsViewModel settingsPage)
+                {
+                    // The Updates section with a (pretend) new version found.
+                    await settingsPage.CheckForUpdatesCommand.ExecuteAsync(null);
+                    await SettleAsync();
+                    if (FindText(window.Content as DependencyObject, "Updates") is { } heading)
+                    {
+                        heading.BringIntoView(new Rect(0, 0, 1, 700));
+                        await SettleAsync();
+                        Save(window, Path.Combine(outputDirectory, $"{index++:00}-{page.Key}-updates.png"));
+                    }
+                }
+
                 if (page.Key == "ports" && FindScrollViewer(window.Content as DependencyObject) is { } scroller)
                 {
                     // The listening ports are further down the page.
@@ -140,6 +153,8 @@ internal static class ScreenshotRunner
                 ])),
                 ("dialog-address", new Views.Dialogs.AddressDialog(whitelist: true)),
                 ("dialog-access-person", new Views.Dialogs.AccessPersonWindow(["Alex", "Sam (IT support)"])),
+                ("dialog-security-fix", new Views.Dialogs.SecurityFixWindow(
+                    (await services.Client.GetSecurityReportAsync(refresh: false)).Checks.First(c => c.Id == "rdp-port"))),
                 ("dialog-access-code", new Views.Dialogs.AccessSecretWindow(DemoSecret(), "https://DEMO-SERVER:8443", isNew: true,
                     new Core.Access.AccessCertificateInfo { IsSelfSigned = true, Sha256 = "4E:1B:9A:72:C3:05:DD:8F:61:2A:B7:E4:90:3C:5F:18:A6:D2:7B:0E:C9:44:83:F1:2D:6A:B5:09:E7:3C:58:A1" })),
                 ("dialog-details", new Views.Dialogs.AddressDetailsWindow(services, "45.141.84.10")),
@@ -186,6 +201,30 @@ internal static class ScreenshotRunner
             await Task.Delay(250);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         }
+    }
+
+    /// <summary>The first TextBlock showing exactly <paramref name="text"/>.</summary>
+    private static FrameworkElement? FindText(DependencyObject? root, string text)
+    {
+        if (root is null)
+        {
+            return null;
+        }
+
+        if (root is System.Windows.Controls.TextBlock block && block.Text == text)
+        {
+            return block;
+        }
+
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (FindText(VisualTreeHelper.GetChild(root, i), text) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The scroll viewer of the page shown in the main window (the first one with something to scroll).</summary>

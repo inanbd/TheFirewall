@@ -126,4 +126,11 @@ public interface IFirewallClient
 
     /// <summary>Closes a temporary access before its time is up.</summary>
     Task RevokeAccessAsync(string grantId);
+
+    // ---- Security checklist
+    /// <summary>The security checklist (the last result unless <paramref name="refresh"/> asks to check again).</summary>
+    Task<TheFirewall.Core.Security.SecurityReport> GetSecurityReportAsync(bool refresh);
+
+    /// <summary>Applies the fix for one check and returns the checklist again.</summary>
+    Task<TheFirewall.Core.Security.SecurityFixResult> FixSecurityAsync(string checkId, string? value);
 }

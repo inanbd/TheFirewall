@@ -86,8 +86,40 @@ public sealed partial class DashboardViewModel : PageViewModel
 
     partial void OnStatsChanged(DashboardStats? value) => UpdateChart();
 
+    /// <summary>The last security checklist result, for the card linking to it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SecurityTitle), nameof(SecurityText), nameof(SecurityHasIssues))]
+    public partial Core.Security.SecurityReport? Security { get; set; }
+
+    public bool SecurityHasIssues => Security is { Issues: > 0 };
+
+    public string SecurityTitle => Security is { } report ? $"Security score {report.Score}" : "Security checklist";
+
+    public string SecurityText => Security switch
+    {
+        null => string.Empty,
+        { Issues: 0 } => "No issues: this computer follows every recommendation on the checklist.",
+        var report => $"{report.Issues} {(report.Issues == 1 ? "setting makes" : "settings make")} this computer easier to attack. Each can be fixed with one click.",
+    };
+
+    [RelayCommand]
+    private void OpenSecurity() => Services.Navigate?.Invoke("security");
+
+    private async Task LoadSecurityAsync()
+    {
+        try
+        {
+            Security = await Client.GetSecurityReportAsync(refresh: false);
+        }
+        catch (Exception)
+        {
+            // An older service, or the check failed: the card simply stays hidden.
+        }
+    }
+
     protected override async Task LoadAsync()
     {
+        _ = LoadSecurityAsync();
         var statsTask = Client.GetStatsAsync();
         var statusTask = Client.GetStatusAsync();
         var recentTask = Client.QueryActivityAsync(new ActivityQuery { Limit = 8 });

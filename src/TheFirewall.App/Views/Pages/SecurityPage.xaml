@@ -1,0 +1,158 @@
+<UserControl x:Class="TheFirewall.App.Views.Pages.SecurityPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:TheFirewall.App.ViewModels"
+             mc:Ignorable="d" d:DataContext="{d:DesignInstance vm:SecurityViewModel}">
+  <UserControl.Resources>
+    <Style x:Key="SeverityPill" TargetType="Border" BasedOn="{StaticResource Pill}">
+      <Setter Property="Padding" Value="8,1" />
+      <Setter Property="Margin" Value="8,0,0,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- A check that needs attention -->
+    <DataTemplate x:Key="IssueTemplate" DataType="{x:Type vm:SecurityCheckItem}">
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding StateGlyph}" Style="{StaticResource Glyph}" FontSize="18" VerticalAlignment="Top" Margin="0,2,16,0"
+                     Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+          <StackPanel Grid.Column="1" Margin="0,0,16,0">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <Border Style="{StaticResource SeverityPill}">
+                <TextBlock Text="{Binding SeverityText}" Style="{StaticResource Caption}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Text="{Binding Finding}" Style="{StaticResource Body}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+            <TextBlock Text="{Binding Advice}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+          </StackPanel>
+          <Button Grid.Column="2" VerticalAlignment="Center" MinWidth="120" Style="{DynamicResource AccentButtonStyle}" Command="{Binding FixCommand}"
+                  Visibility="{Binding FixLabel, Converter={StaticResource NullToVisibility}}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
+                         Visibility="{Binding IsRisky, Converter={StaticResource BoolToVisibility}}" ToolTip="Read the warning before you apply this" />
+              <TextBlock Text="{Binding FixLabel}" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Border>
+    </DataTemplate>
+
+    <!-- A check that passed, or that could not be or need not be checked -->
+    <DataTemplate x:Key="QuietTemplate" DataType="{x:Type vm:SecurityCheckItem}">
+      <Grid Margin="0,6">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding StateGlyph}" FontSize="14" VerticalAlignment="Top" Margin="0,2,12,0">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+              <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Passed">
+                  <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <StackPanel Grid.Column="1">
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Finding}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,16,32,32">
+      <TextBlock Text="Security checklist" Style="{StaticResource PageTitle}" />
+      <TextBlock Text="Common Windows settings that make a server harder to break into, checked on this computer. Each issue has a button that fixes it; changes that could lock someone out explain what happens first."
+                 Style="{StaticResource PageSubtitle}" />
+      <TextBlock Text="{Binding LoadError}" Style="{StaticResource Caption}" Visibility="{Binding LoadError, Converter={StaticResource NullToVisibility}}" Margin="0,8,0,0" />
+
+      <!-- Score -->
+      <Border Style="{StaticResource Card}" Margin="0,20,0,12" Padding="24,20">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <Grid Width="76" Height="76">
+            <Ellipse StrokeThickness="6">
+              <Ellipse.Style>
+                <Style TargetType="Ellipse">
+                  <Setter Property="Stroke" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ScoreBand}" Value="0">
+                      <Setter Property="Stroke" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding ScoreBand}" Value="1">
+                      <Setter Property="Stroke" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Ellipse.Style>
+            </Ellipse>
+            <TextBlock Text="{Binding ScoreText}" FontSize="26" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          </Grid>
+          <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
+            <TextBlock Text="Security score" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="{Binding SummaryText}" Style="{StaticResource Caption}" FontSize="13" Margin="0,4,0,0" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding CheckedText}" Style="{StaticResource Caption}" Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+          </StackPanel>
+          <Button Grid.Column="2" VerticalAlignment="Center" Command="{Binding CheckAgainCommand}" IsEnabled="{Binding IsChecking, Converter={StaticResource InverseBoolean}}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE72C;" Style="{StaticResource Glyph}" FontSize="14" />
+              <TextBlock Text="Check again" Margin="8,0,0,0" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Border>
+      <ProgressBar IsIndeterminate="True" Height="4" Margin="0,0,0,12" Visibility="{Binding IsChecking, Converter={StaticResource BoolToVisibility}}" />
+
+      <Border Style="{StaticResource SuccessBar}" Margin="0,0,0,12" Visibility="{Binding LastMessage, Converter={StaticResource NullToVisibility}}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE73E;" Style="{StaticResource Glyph}" Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+          <TextBlock Text="{Binding LastMessage}" Style="{StaticResource Body}" Margin="10,0,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+
+      <!-- Issues -->
+      <TextBlock Text="To fix" Style="{StaticResource SectionTitle}" Margin="0,12,0,8" Visibility="{Binding Issues.Count, Converter={StaticResource CountToVisibility}}" />
+      <ItemsControl ItemsSource="{Binding Issues}" ItemTemplate="{StaticResource IssueTemplate}" />
+
+      <!-- Passed -->
+      <TextBlock Text="Passed" Style="{StaticResource SectionTitle}" Margin="0,24,0,8" Visibility="{Binding Passed.Count, Converter={StaticResource CountToVisibility}}" />
+      <Border Style="{StaticResource Card}" Visibility="{Binding Passed.Count, Converter={StaticResource CountToVisibility}}">
+        <ItemsControl ItemsSource="{Binding Passed}" ItemTemplate="{StaticResource QuietTemplate}" />
+      </Border>
+
+      <!-- Not applicable / unknown -->
+      <TextBlock Text="Not checked" Style="{StaticResource SectionTitle}" Margin="0,24,0,8" Visibility="{Binding Other.Count, Converter={StaticResource CountToVisibility}}" />
+      <Border Style="{StaticResource Card}" Visibility="{Binding Other.Count, Converter={StaticResource CountToVisibility}}">
+        <StackPanel>
+          <ItemsControl ItemsSource="{Binding Other}" ItemTemplate="{StaticResource QuietTemplate}" />
+          <ItemsControl ItemsSource="{Binding Report.Problems}" Margin="0,8,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" Style="{StaticResource Caption}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
