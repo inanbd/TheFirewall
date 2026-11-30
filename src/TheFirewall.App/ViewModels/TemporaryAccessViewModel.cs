@@ -262,6 +262,8 @@ public sealed partial class TemporaryAccessViewModel(AppServices services) : Pag
             loading = false;
         }
 
+        // Also puts the on/off switch back if a change was refused.
+        OnPropertyChanged(nameof(IsEnabled));
         OnPropertyChanged(nameof(HasChanges));
         OnPropertyChanged(nameof(SetupWarning));
         OnPropertyChanged(nameof(NoPorts));
