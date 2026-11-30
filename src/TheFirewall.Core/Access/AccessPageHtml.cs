@@ -1,12 +1,11 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using TheFirewall.Core.Access;
 
-namespace TheFirewall.Service.Access;
+namespace TheFirewall.Core.Access;
 
 /// <summary>The access page's HTML: plain forms, no scripts, works on phones.</summary>
-internal static class AccessPageHtml
+public static class AccessPageHtml
 {
     private const string Style = """
         :root { color-scheme: light dark; --bg:#f3f3f3; --card:#fff; --text:#1b1b1b; --muted:#5f5f5f; --accent:#005fb8; --line:#d6d6d6; --bad:#c42b1c; --good:#0f7b0f; }

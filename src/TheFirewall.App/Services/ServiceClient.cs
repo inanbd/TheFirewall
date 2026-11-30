@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows.Threading;
+using TheFirewall.Core.Access;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
 using TheFirewall.Core.Ipc;
@@ -263,4 +264,16 @@ public sealed class ServiceClient(Dispatcher dispatcher) : IFirewallClient
         Request<TheFirewall.Core.Ports.ListeningPortsResponse>(IpcCommands.ListeningPorts);
 
     public Task<List<FeedInfoDto>> RefreshFeedsAsync() => Request<List<FeedInfoDto>>(IpcCommands.RefreshFeeds);
+
+    public Task<AccessStatus> GetAccessStatusAsync() => Request<AccessStatus>(IpcCommands.AccessStatus);
+
+    public Task<List<AccessCertificateInfo>> GetAccessCertificatesAsync() => Request<List<AccessCertificateInfo>>(IpcCommands.AccessCertificates);
+
+    public Task<AccessUserSecret> AddAccessUserAsync(string name) =>
+        Request<AccessUserSecret>(IpcCommands.AccessAddUser, new AccessUserRequest { Name = name });
+
+    public Task<AccessUserSecret> ResetAccessUserAsync(string userId) =>
+        Request<AccessUserSecret>(IpcCommands.AccessResetUser, new AccessUserRequest { UserId = userId });
+
+    public Task RevokeAccessAsync(string grantId) => Client.RequestAsync(IpcCommands.AccessRevoke, new AccessGrantRequest { GrantId = grantId });
 }

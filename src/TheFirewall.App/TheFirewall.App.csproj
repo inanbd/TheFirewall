@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="QRCoder" />
     <PackageReference Include="System.ServiceProcess.ServiceController" />
   </ItemGroup>
 

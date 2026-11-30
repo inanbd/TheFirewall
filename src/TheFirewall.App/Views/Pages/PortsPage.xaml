@@ -74,6 +74,21 @@
                              Foreground="{Binding StateExposure, Converter={StaticResource PortExposureBrush}}" />
                   <TextBlock Text="{Binding ScheduleText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"
                              Visibility="{Binding ScheduleText, Converter={StaticResource NullToVisibility}}" />
+                  <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding TemporaryAccessText, Converter={StaticResource NullToVisibility}}">
+                    <TextBlock Text="&#xE785;" FontSize="11" VerticalAlignment="Center" Margin="0,1,6,0">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                          <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasTemporaryAccess}" Value="True">
+                              <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding TemporaryAccessText}" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  </StackPanel>
                   <TextBlock Text="{Binding UsageText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
                              Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                 </StackPanel>

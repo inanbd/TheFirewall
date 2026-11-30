@@ -28,6 +28,7 @@ public sealed partial class MainViewModel : ObservableObject
             new ActivityViewModel(services),
             new BansViewModel(services),
             new PortsViewModel(services),
+            new TemporaryAccessViewModel(services),
             new RulesViewModel(services),
             new WindowsFirewallViewModel(services),
             new ListsViewModel(services),

@@ -34,11 +34,11 @@ internal static class AccessCertificates
         return GetOrCreateSelfSigned();
     }
 
-    /// <summary>Certificates in Local Computer\Personal that can secure a web page.</summary>
+    /// <summary>Certificates in Local Computer\Personal that can secure a web page (not TheFirewall's own self-signed one).</summary>
     public static List<AccessCertificateInfo> List()
     {
         using var store = OpenStore(OpenFlags.ReadOnly);
-        return [.. store.Certificates.Where(c => c.HasPrivateKey && c.NotAfter > DateTime.Now && IsServerCertificate(c))
+        return [.. store.Certificates.Where(c => c.HasPrivateKey && c.NotAfter > DateTime.Now && IsServerCertificate(c) && c.FriendlyName != FriendlyName)
             .Select(Describe).OrderBy(c => c.Subject, StringComparer.OrdinalIgnoreCase)];
     }
 

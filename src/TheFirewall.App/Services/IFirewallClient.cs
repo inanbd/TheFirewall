@@ -110,4 +110,20 @@ public interface IFirewallClient
     Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync();
 
     Task<List<FeedInfoDto>> RefreshFeedsAsync();
+
+    // ---- Temporary access
+    /// <summary>Whether the access page is running, its addresses and certificate, and what is open right now.</summary>
+    Task<TheFirewall.Core.Access.AccessStatus> GetAccessStatusAsync();
+
+    /// <summary>Certificates in the computer's store that can secure the access page.</summary>
+    Task<List<TheFirewall.Core.Access.AccessCertificateInfo>> GetAccessCertificatesAsync();
+
+    /// <summary>Adds a person and returns their authenticator secret (shown once).</summary>
+    Task<TheFirewall.Core.Access.AccessUserSecret> AddAccessUserAsync(string name);
+
+    /// <summary>Gives a person a new authenticator secret; the old one stops working.</summary>
+    Task<TheFirewall.Core.Access.AccessUserSecret> ResetAccessUserAsync(string userId);
+
+    /// <summary>Closes a temporary access before its time is up.</summary>
+    Task RevokeAccessAsync(string grantId);
 }

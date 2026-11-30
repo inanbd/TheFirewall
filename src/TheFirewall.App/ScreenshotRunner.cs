@@ -131,6 +131,7 @@ internal static class ScreenshotRunner
                     AllowedCountries = ["US", "DE"],
                     Schedule = new Core.Configuration.PortSchedule { Enabled = true, Days = Core.Configuration.WeekDays.Weekdays, From = "07:00", To = "20:00" },
                     AllowedGroups = ["g-office", "g-admins"],
+                    AllowTemporaryAccess = true,
                 }, isNew: false, "Right now port 3389 (svchost, Remote Desktop Services): Open to everyone: allowed by the Windows Firewall rule \"Remote Desktop - User Mode (TCP-In)\".",
                 [
                     new Core.Configuration.IpGroup { Id = "g-office", Name = "Office" },
@@ -138,6 +139,9 @@ internal static class ScreenshotRunner
                     new Core.Configuration.IpGroup { Id = "g-partners", Name = "EU partners" },
                 ])),
                 ("dialog-address", new Views.Dialogs.AddressDialog(whitelist: true)),
+                ("dialog-access-person", new Views.Dialogs.AccessPersonWindow(["Alex", "Sam (IT support)"])),
+                ("dialog-access-code", new Views.Dialogs.AccessSecretWindow(DemoSecret(), "https://DEMO-SERVER:8443", isNew: true,
+                    new Core.Access.AccessCertificateInfo { IsSelfSigned = true, Sha256 = "4E:1B:9A:72:C3:05:DD:8F:61:2A:B7:E4:90:3C:5F:18:A6:D2:7B:0E:C9:44:83:F1:2D:6A:B5:09:E7:3C:58:A1" })),
                 ("dialog-details", new Views.Dialogs.AddressDetailsWindow(services, "45.141.84.10")),
             })
             {
@@ -160,6 +164,19 @@ internal static class ScreenshotRunner
         }
 
         app.Shutdown(exitCode);
+    }
+
+    /// <summary>A made-up secret for the screenshot (it opens nothing anywhere).</summary>
+    private static Core.Access.AccessUserSecret DemoSecret()
+    {
+        var secret = Core.Access.Totp.ToBase32([.. Enumerable.Range(0, 20).Select(i => (byte)(i * 37 + 11))]);
+        return new Core.Access.AccessUserSecret
+        {
+            UserId = "demo",
+            Name = "Jordan",
+            Secret = secret,
+            OtpAuthUri = Core.Access.Totp.OtpAuthUri("TheFirewall DEMO-SERVER", "Jordan", secret),
+        };
     }
 
     private static async Task SettleAsync()

@@ -9,13 +9,12 @@
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="$(MicrosoftExtensionsVersion)" />
 
     <!-- Service -->
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="$(MicrosoftExtensionsVersion)" />
-    <PackageVersion Include="System.Diagnostics.EventLog" Version="$(MicrosoftExtensionsVersion)" />
     <PackageVersion Include="System.ServiceProcess.ServiceController" Version="$(MicrosoftExtensionsVersion)" />
 
     <!-- App -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="QRCoder" Version="1.8.1" />
 
     <!-- Installer (WiX 5 is MS-RL licensed; later versions require the OSMF EULA) -->
     <PackageVersion Include="WixToolset.Util.wixext" Version="5.0.2" />

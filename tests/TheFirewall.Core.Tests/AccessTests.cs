@@ -217,4 +217,27 @@ public sealed class AccessTests : IDisposable
         Assert.Contains(errors, e => e.Contains("used by the access page itself", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.Contains("two people are called", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Access_page_html_encodes_what_it_shows_and_has_no_scripts()
+    {
+        var result = new AccessVerifyResult(AccessVerifyOutcome.Ok, "tok\"en", "<b>Alex</b>",
+            [new AccessPortChoice("rdp\"x", "Remote <Desktop>", "TCP 3389")], DefaultMinutes: 120, MaxMinutes: 480);
+        var html = AccessPageHtml.Choose(result, "203.0.113.9");
+        Assert.Contains("&lt;b&gt;Alex&lt;/b&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("Remote &lt;Desktop&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("value=\"tok&quot;en\"", html, StringComparison.Ordinal);
+        Assert.Contains("value=\"rdp&quot;x\"", html, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"120\" selected>2 hours</option>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The name or code is not correct.", AccessPageHtml.SignIn("The name or code is not correct."), StringComparison.Ordinal);
+        Assert.Contains("No port allows temporary access", AccessPageHtml.Choose(result with { Ports = [] }, "203.0.113.9"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(480, "15,30,60,120,240,480")]
+    [InlineData(90, "15,30,60,90")]
+    [InlineData(5, "5")]
+    public void Access_page_offers_durations_up_to_the_longest(int max, string expected) =>
+        Assert.Equal(expected, string.Join(",", AccessPageHtml.Durations(max)));
 }

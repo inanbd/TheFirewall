@@ -168,6 +168,7 @@ public sealed class DemoClient : IFirewallClient
             Access = PortAccess.Restricted,
             AllowedGroups = ["demo-group-office", "demo-group-admins"],
             AllowedCountries = ["US"],
+            AllowTemporaryAccess = true,
         });
         s.Ports.Add(new PortRule { Id = "demo-port-sql", Name = "SQL Server", Protocol = RuleProtocol.Tcp, Ports = "1433", Access = PortAccess.Nobody });
         s.Ports.Add(new PortRule
@@ -188,7 +189,29 @@ public sealed class DemoClient : IFirewallClient
             Access = PortAccess.Nobody,
             OpenUntilUtc = DateTimeOffset.UtcNow.AddMinutes(95),
         });
+        s.Ports.Add(new PortRule
+        {
+            Id = "demo-port-backup",
+            Name = "Backup console",
+            Protocol = RuleProtocol.Tcp,
+            Ports = "9392",
+            Access = PortAccess.Nobody,
+            AllowTemporaryAccess = true,
+        });
         s.Ports.Add(new PortRule { Id = "demo-port-web", Name = "Web server", Protocol = RuleProtocol.Tcp, Ports = "80,443", Access = PortAccess.Everyone });
+        s.Access = new AccessSettings
+        {
+            Enabled = true,
+            Port = 8443,
+            MaxMinutes = 480,
+            DefaultMinutes = 120,
+            Users =
+            [
+                new AccessUser { Id = "demo-user-alex", Name = "Alex", CreatedUtc = DateTimeOffset.UtcNow.AddDays(-40) },
+                new AccessUser { Id = "demo-user-sam", Name = "Sam (IT support)", CreatedUtc = DateTimeOffset.UtcNow.AddDays(-12) },
+                new AccessUser { Id = "demo-user-night", Name = "Night shift", Enabled = false, CreatedUtc = DateTimeOffset.UtcNow.AddDays(-90) },
+            ],
+        };
         s.UserNames.InstantBanUserNames = ["root", "test", "guest"];
         s.CountryBlocking.Countries = ["KP", "RU"];
         s.ThreatFeeds[0].Enabled = true;
@@ -575,6 +598,8 @@ public sealed class DemoClient : IFirewallClient
 
         bool protectionChanged = settings.ProtectionEnabled != newSettings.ProtectionEnabled;
         settings = SettingsStore.Clone(newSettings);
+        accessGrants.RemoveAll(g => !settings.Access.Enabled || !settings.Access.Users.Any(u => u.Id == g.UserId && u.Enabled) ||
+                                    !settings.Ports.Any(p => p.AllowTemporaryAccess && g.PortIds.Contains(p.Id)));
         if (protectionChanged)
         {
             AddActivityInternal(new ActivityEntry { TimeUtc = DateTimeOffset.UtcNow, Type = ActivityType.Info, Message = settings.ProtectionEnabled ? "Protection resumed." : "Protection paused." }, true);
@@ -647,6 +672,112 @@ public sealed class DemoClient : IFirewallClient
             UnresolvedHosts = expansion.UnresolvedHosts,
             CountriesMissing = expansion.Countries.Count > 0,
         });
+    }
+
+    // ---- Temporary access
+    private readonly List<TheFirewall.Core.Access.AccessGrant> accessGrants =
+    [
+        new()
+        {
+            Id = "demo-grant-sam",
+            UserId = "demo-user-sam",
+            UserName = "Sam (IT support)",
+            Address = "203.0.113.45",
+            PortIds = ["demo-port-rdp"],
+            PortNames = ["Remote Desktop"],
+            CreatedUtc = DateTimeOffset.UtcNow.AddMinutes(-45),
+            ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(75),
+        },
+    ];
+
+    private readonly HashSet<string> accessSecrets = ["demo-user-alex", "demo-user-sam", "demo-user-night"];
+
+    public Task<TheFirewall.Core.Access.AccessStatus> GetAccessStatusAsync()
+    {
+        accessGrants.RemoveAll(g => g.ExpiresUtc <= DateTimeOffset.UtcNow || !settings.Access.Enabled);
+        var custom = string.IsNullOrEmpty(settings.Access.CertificateThumbprint)
+            ? null
+            : DemoCertificates.FirstOrDefault(c => c.Thumbprint == settings.Access.CertificateThumbprint);
+        return Task.FromResult(new TheFirewall.Core.Access.AccessStatus
+        {
+            Enabled = settings.Access.Enabled,
+            Port = settings.Access.Port,
+            Running = settings.Access.Enabled,
+            Certificate = settings.Access.Enabled ? custom ?? DemoSelfSigned : null,
+            Urls = settings.Access.Enabled ? [$"https://DEMO-SERVER:{settings.Access.Port}", $"https://192.0.2.10:{settings.Access.Port}"] : [],
+            Grants = [.. accessGrants.Select(g => g)],
+            UsersWithSecret = [.. accessSecrets],
+        });
+    }
+
+    private static readonly TheFirewall.Core.Access.AccessCertificateInfo DemoSelfSigned = new()
+    {
+        Thumbprint = "3F2A9C41D07B5E86A1C4F09E2B7D63A85C1E4F70",
+        Subject = "DEMO-SERVER",
+        Issuer = "DEMO-SERVER",
+        Sha256 = "4E:1B:9A:72:C3:05:DD:8F:61:2A:B7:E4:90:3C:5F:18:A6:D2:7B:0E:C9:44:83:F1:2D:6A:B5:09:E7:3C:58:A1",
+        NotAfter = DateTimeOffset.UtcNow.AddYears(4).AddDays(200),
+        IsSelfSigned = true,
+    };
+
+    private static readonly List<TheFirewall.Core.Access.AccessCertificateInfo> DemoCertificates =
+    [
+        DemoSelfSigned,
+        new()
+        {
+            Thumbprint = "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678",
+            Subject = "remote.example.com",
+            Issuer = "R11",
+            Sha256 = "9C:3E:57:A0:12:BD:44:F8:6E:01:C7:29:D3:85:7A:B6:0F:E2:54:9B:13:C8:6D:A4:F0:27:8E:B1:5D:03:C9:66",
+            NotAfter = DateTimeOffset.UtcNow.AddDays(61),
+        },
+    ];
+
+    public Task<List<TheFirewall.Core.Access.AccessCertificateInfo>> GetAccessCertificatesAsync() => Task.FromResult(DemoCertificates.ToList());
+
+    public async Task<TheFirewall.Core.Access.AccessUserSecret> AddAccessUserAsync(string name)
+    {
+        var copy = SettingsStore.Clone(settings);
+        var user = new AccessUser { Name = name.Trim() };
+        copy.Access.Users.Add(user);
+        var result = await SaveSettingsAsync(copy);
+        if (!result.Saved)
+        {
+            throw new InvalidOperationException(string.Join(" ", result.Errors));
+        }
+
+        return DemoSecret(user);
+    }
+
+    public Task<TheFirewall.Core.Access.AccessUserSecret> ResetAccessUserAsync(string userId)
+    {
+        var user = settings.Access.Users.FirstOrDefault(u => u.Id == userId) ?? throw new InvalidOperationException("That person no longer exists.");
+        return Task.FromResult(DemoSecret(user));
+    }
+
+    private TheFirewall.Core.Access.AccessUserSecret DemoSecret(AccessUser user)
+    {
+        accessSecrets.Add(user.Id);
+        var secret = TheFirewall.Core.Access.Totp.ToBase32(TheFirewall.Core.Access.Totp.NewSecret());
+        return new TheFirewall.Core.Access.AccessUserSecret
+        {
+            UserId = user.Id,
+            Name = user.Name,
+            Secret = secret,
+            OtpAuthUri = TheFirewall.Core.Access.Totp.OtpAuthUri("TheFirewall DEMO-SERVER", user.Name, secret),
+        };
+    }
+
+    public Task RevokeAccessAsync(string grantId)
+    {
+        var grant = accessGrants.FirstOrDefault(g => g.Id == grantId);
+        if (grant is not null)
+        {
+            accessGrants.Remove(grant);
+            AddActivityInternal(new ActivityEntry { TimeUtc = DateTimeOffset.UtcNow, Type = ActivityType.Info, Message = $"Temporary access for {grant.UserName} ({grant.Address}) was closed." }, true);
+        }
+
+        return Task.CompletedTask;
     }
 
     private DemoWindowsFirewall? windowsFirewall;

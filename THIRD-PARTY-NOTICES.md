@@ -72,11 +72,12 @@ SOFTWARE.
 
 | Package | License |
 | --- | --- |
-| .NET runtime, WPF, Windows Forms, Microsoft.Extensions.*, System.Diagnostics.EventLog, System.ServiceProcess.ServiceController | MIT, (c) .NET Foundation and Contributors |
+| .NET runtime, ASP.NET Core (Kestrel, for the temporary access page), WPF, Windows Forms, Microsoft.Extensions.*, System.Diagnostics.EventLog, System.ServiceProcess.ServiceController | MIT, (c) .NET Foundation and Contributors |
 | Microsoft.Data.Sqlite | MIT, (c) .NET Foundation and Contributors |
 | SQLitePCLRaw | Apache License 2.0, (c) Zumero, LLC |
 | SQLite | Public domain |
 | CommunityToolkit.Mvvm | MIT, (c) .NET Foundation and Contributors |
+| [QRCoder](https://github.com/Shane32/QRCoder) (QR codes for authenticator apps) | MIT, (c) 2013-2025 Raffael Herrmann, (c) 2024-2025 Shane Krueger |
 | xUnit.net (tests only) | Apache License 2.0 |
 | WiX Toolset 5 (build tool for the installer, not redistributed) | MS-RL |
 

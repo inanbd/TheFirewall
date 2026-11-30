@@ -15,6 +15,7 @@
     <DataTemplate DataType="{x:Type vm:PortsViewModel}"><pages:PortsPage /></DataTemplate>
     <DataTemplate DataType="{x:Type vm:WindowsFirewallViewModel}"><pages:WindowsFirewallPage /></DataTemplate>
     <DataTemplate DataType="{x:Type vm:IpGroupsViewModel}"><pages:IpGroupsPage /></DataTemplate>
+    <DataTemplate DataType="{x:Type vm:TemporaryAccessViewModel}"><pages:TemporaryAccessPage /></DataTemplate>
     <DataTemplate DataType="{x:Type vm:ListsViewModel}"><pages:ListsPage /></DataTemplate>
     <DataTemplate DataType="{x:Type vm:SourcesViewModel}"><pages:SourcesPage /></DataTemplate>
     <DataTemplate DataType="{x:Type vm:CountriesViewModel}"><pages:CountriesPage /></DataTemplate>

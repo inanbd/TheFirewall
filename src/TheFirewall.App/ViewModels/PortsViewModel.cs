@@ -61,6 +61,14 @@ public sealed partial class PortItem(PortRule rule, PortsViewModel owner) : Obse
     [ObservableProperty]
     public partial string UsageText { get; set; } = string.Empty;
 
+    /// <summary>"People can open it from the access page" or who has it open right now.</summary>
+    [ObservableProperty]
+    public partial string? TemporaryAccessText { get; set; }
+
+    /// <summary>True while someone has it open from the access page.</summary>
+    [ObservableProperty]
+    public partial bool HasTemporaryAccess { get; set; }
+
     public static string Describe(PortRule rule, IReadOnlyList<IpGroup>? groups = null) => rule.Access switch
     {
         PortAccess.Everyone => "Open to everyone",
@@ -188,17 +196,44 @@ public sealed partial class PortsViewModel(AppServices services) : PageViewModel
     {
         var settingsTask = Services.Settings.LoadAsync(force: true);
         var listeningTask = LoadListeningAsync();
+        var accessTask = LoadAccessGrantsAsync();
         var settings = await settingsTask;
         await listeningTask;
+        var grants = await accessTask;
         Groups = [.. settings.IpGroups];
 
         Ports.Clear();
         foreach (var rule in settings.Ports)
         {
-            Ports.Add(new PortItem(rule, this));
+            var item = new PortItem(rule, this);
+            if (rule.AllowTemporaryAccess)
+            {
+                var open = grants.Where(g => g.PortIds.Contains(rule.Id)).ToList();
+                item.HasTemporaryAccess = open.Count > 0;
+                item.TemporaryAccessText = open.Count > 0
+                    ? "Opened from the access page for " + string.Join(", ", open.Select(g => $"{g.UserName} ({g.Address}) until {g.ExpiresUtc.ToLocalTime().ToString("t", CultureInfo.CurrentCulture)}"))
+                    : settings.Access.Enabled
+                        ? "People can open it for their address from the access page"
+                        : "Allows temporary access (turned off on the Temporary access page)";
+            }
+
+            Ports.Add(item);
         }
 
         UpdateUsage();
+    }
+
+    private async Task<List<TheFirewall.Core.Access.AccessGrant>> LoadAccessGrantsAsync()
+    {
+        try
+        {
+            return (await Client.GetAccessStatusAsync()).Grants;
+        }
+        catch (Exception)
+        {
+            // An older service without temporary access: nothing to show.
+            return [];
+        }
     }
 
     private async Task LoadListeningAsync()

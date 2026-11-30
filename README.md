@@ -32,6 +32,11 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
   Remote Desktop only from your office), open it only during set hours or for a while ("open RDP for 2 hours"), and
   see every port programs listen on and whether other computers can reach it. Your whitelist and local network can
   always connect, so closing a port never locks them out.
+- **Temporary access ("open RDP for me now")** – keep Remote Desktop and other ports closed, and let the people you
+  add open them for the address they are on, for a while. They sign in on a small HTTPS page with their name and a
+  code from an authenticator app on their phone (Microsoft Authenticator, Google Authenticator, 1Password…), pick the
+  ports you allowed and how long, and only their address gets in until the time is up. Wrong codes count as failed
+  logins, so guessing gets an address banned.
 - **IP groups** – save addresses under a name ("Office", "Admins at home"): IP addresses, CIDR blocks, ranges, host
   names (looked up every 5 minutes, so a home connection with a changing address keeps working) and whole countries.
   Use the same group on several ports, on the whitelist and in firewall rules; change it once and everything follows.
@@ -63,9 +68,14 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 | ![Ports: open, restrict or close ports, with schedules](docs/screenshots/ports.png) | ![Ports listening on this computer and who can reach them](docs/screenshots/ports-listening.png) |
 | ![Windows Firewall: on/off and defaults for each network type](docs/screenshots/windows-firewall.png) | ![Windows Firewall: every rule, with search and filters](docs/screenshots/windows-firewall-rules.png) |
 | ![Windows Firewall log with country flags](docs/screenshots/windows-firewall-log.png) | ![Editing any Windows Firewall rule](docs/screenshots/windows-firewall-rule-editor.png) |
+| ![Temporary access: people, what is open now, and the access page](docs/screenshots/temporary-access.png) | ![Setting up a person's authenticator app with a QR code](docs/screenshots/temporary-access-code.png) |
 | ![IP groups: named addresses, host names and countries](docs/screenshots/ip-groups.png) | ![Editing an IP group](docs/screenshots/ip-group-editor.png) |
 | ![Login monitors](docs/screenshots/login-monitors.png) | ![Custom login monitor with tester](docs/screenshots/custom-monitor.png) |
 | ![Country blocking](docs/screenshots/countries.png) | ![Firewall rules](docs/screenshots/firewall-rules.png) |
+
+The temporary access page as people see it on their phone:
+
+![The temporary access page: sign in with a code, choose ports and time, open for this address only](docs/screenshots/access-page.png)
 
 These are rendered by CI from the built-in demo mode (every page is rendered on each build as a UI smoke test).
 You can explore the app without installing the service:
@@ -127,6 +137,23 @@ to the service for scripting (for example `call wf.status` or `call wf.backup.cr
   TheFirewall turns this on automatically (Settings → Advanced).
 
 Data lives in `%ProgramData%\TheFirewall` (`settings.json`, `thefirewall.db`, logs, country database).
+
+## Temporary access (open a port from your phone)
+
+1. On the **Ports** page, edit the port (for example Remote Desktop), set it to *Nobody* or *Only some addresses*,
+   and turn on **Allow temporary access**.
+2. On the **Temporary access** page, turn it on. TheFirewall starts an HTTPS page on port 8443 (you can change it)
+   and allows that port in Windows Firewall. It uses a self-signed certificate it creates, or one you pick from the
+   computer's certificate store; the page shows the certificate's SHA-256 fingerprint so people can check it the
+   first time their browser warns.
+3. **Add a person** and scan the QR code with an authenticator app on their phone. The code is shown only once.
+4. To connect, they open `https://your-server:8443`, enter their name and the current code, choose what to open and
+   for how long (up to the longest time you set), and connect. **Close now** ends it early; you can also close any
+   opening from the app, turn a person off or give them a new code.
+
+Codes change every 30 seconds and each works only once; an address gets 5 tries a minute, and wrong codes count as
+failed logins. Only the address the request came from is let in, only to the ports you allowed. The secrets are
+stored in `%ProgramData%\TheFirewall\secure`, readable only by administrators and the service.
 
 ## Locked yourself out?
 

@@ -126,6 +126,10 @@
           </StackPanel>
           <TextBlock x:Name="ScheduleHint" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" />
         </StackPanel>
+
+        <CheckBox x:Name="TemporaryBox" Style="{StaticResource ToggleSwitch}" Content="Allow temporary access" Margin="0,22,0,0"
+                  Checked="OnChanged" Unchecked="OnChanged" />
+        <TextBlock x:Name="TemporaryHint" Style="{StaticResource Caption}" Margin="50,6,0,0" TextWrapping="Wrap" />
       </StackPanel>
     </ScrollViewer>
 

@@ -62,6 +62,7 @@ public partial class PortEditorWindow : Window
             button.IsChecked = schedule.HasDay(Enum.Parse<DayOfWeek>((string)button.Tag));
         }
 
+        TemporaryBox.IsChecked = rule.AllowTemporaryAccess;
         FromBox.Text = schedule.From;
         ToBox.Text = schedule.To;
         ScheduleHint.Text = $"Outside these hours the port is closed. Times use this computer's clock ({TimeZoneInfo.Local.DisplayName}). " +
@@ -89,6 +90,7 @@ public partial class PortEditorWindow : Window
         rule.AllowedCountries = [.. countries.Select(c => c.Code)];
         rule.AllowedGroups = [.. GroupPicker.SelectedIds];
         rule.Schedule = new PortSchedule { Enabled = ScheduleBox.IsChecked == true, Days = days, From = FromBox.Text.Trim(), To = ToBox.Text.Trim() };
+        rule.AllowTemporaryAccess = TemporaryBox.IsChecked == true;
         if (original.Access != rule.Access || original.Schedule.Enabled != rule.Schedule.Enabled)
         {
             // Changing who may connect ends a temporary opening.
@@ -109,6 +111,10 @@ public partial class PortEditorWindow : Window
         RestrictedPanel.IsEnabled = rule.Access == PortAccess.Restricted;
         RestrictedPanel.Opacity = RestrictedPanel.IsEnabled ? 1 : 0.5;
         SchedulePanel.Visibility = rule.Schedule.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        TemporaryHint.Text = rule.Access == PortAccess.Everyone && !rule.Schedule.Enabled
+            ? "People added on the Temporary access page could open this port for their own address for a while. It is open to everyone now, so this matters once you close or limit it."
+            : "People added on the Temporary access page can open this port for their own address for a while, with a code from their authenticator app" +
+              (rule.Schedule.Enabled ? ", also outside its open hours." : ".");
 
         var ports = FirewallPlanner.TryNormalizePorts(rule.Ports, out var normalized, out _) && normalized.Length > 0
             ? $"{FirewallPlanner.PortProtocolName(rule.Protocol)} {normalized.Replace(",", ", ", StringComparison.Ordinal)}"

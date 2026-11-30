@@ -1,0 +1,281 @@
+<UserControl x:Class="TheFirewall.App.Views.Pages.TemporaryAccessPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:TheFirewall.App.ViewModels"
+             mc:Ignorable="d" d:DataContext="{d:DesignInstance vm:TemporaryAccessViewModel}">
+  <UserControl.Resources>
+    <Style x:Key="RowTitle" TargetType="TextBlock" BasedOn="{StaticResource Body}">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="RowHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+      <Setter Property="Margin" Value="0,2,0,0" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+  </UserControl.Resources>
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="32,16,32,32">
+      <TextBlock Text="Temporary access" Style="{StaticResource PageTitle}" />
+      <TextBlock Text="Let people you trust open a closed port, such as Remote Desktop, for the address they are on and only for a while. They sign in on a web page with a code from an authenticator app on their phone; everyone else stays blocked."
+                 Style="{StaticResource PageSubtitle}" />
+      <TextBlock Text="{Binding LoadError}" Style="{StaticResource Caption}" Visibility="{Binding LoadError, Converter={StaticResource NullToVisibility}}" Margin="0,8,0,0" />
+
+      <!-- ============================================================ State -->
+      <Border Style="{StaticResource Card}" Margin="0,20,0,12">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="&#xE785;" FontSize="22" VerticalAlignment="Top" Margin="0,2,16,0">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                  <Setter Property="Foreground" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                      <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding HasError}" Value="True">
+                      <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <StackPanel Grid.Column="1" Margin="0,0,16,0">
+              <TextBlock Text="{Binding StateTitle}" Style="{StaticResource SectionTitle}" Margin="0" />
+              <TextBlock Text="{Binding StateText}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+            <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" AutomationProperties.Name="Temporary access on or off"
+                      IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleEnabledCommand}" />
+          </Grid>
+
+          <StackPanel Margin="38,12,0,0" Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="Page address" Style="{StaticResource Caption}" FontWeight="SemiBold" />
+            <ItemsControl ItemsSource="{Binding Urls}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal" Margin="0,2">
+                    <TextBlock Text="{Binding}" Style="{StaticResource Mono}" VerticalAlignment="Center" />
+                    <Button Style="{StaticResource SubtleButton}" Margin="6,0,0,0" Padding="6,3" ToolTip="Copy" AutomationProperties.Name="Copy address"
+                            Command="{Binding DataContext.CopyTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                      <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="12" />
+                    </Button>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="Certificate" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,10,0,0" />
+            <TextBlock Text="{Binding CertificateText}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding FingerprintText, Converter={StaticResource NullToVisibility}}">
+              <TextBlock Style="{StaticResource Caption}" VerticalAlignment="Center" Text="SHA-256 " />
+              <TextBlock Text="{Binding FingerprintText}" Style="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="640" />
+              <Button Style="{StaticResource SubtleButton}" Margin="6,0,0,0" Padding="6,3" ToolTip="Copy" AutomationProperties.Name="Copy fingerprint"
+                      Command="{Binding CopyTextCommand}" CommandParameter="{Binding FingerprintText}">
+                <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="12" />
+              </Button>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                       Visibility="{Binding IsSelfSigned, Converter={StaticResource BoolToVisibility}}"
+                       Text="Browsers warn about a self-signed certificate the first time. Check that the fingerprint they show matches this one, then continue." />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource WarningBar}" Margin="0,0,0,12" Visibility="{Binding SetupWarning, Converter={StaticResource NullToVisibility}}">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding SetupWarning}" Style="{StaticResource Body}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="Go to Ports" Margin="12,0,0,0" Command="{Binding OpenPortsPageCommand}"
+                  Visibility="{Binding NoPorts, Converter={StaticResource BoolToVisibility}}" />
+        </Grid>
+      </Border>
+
+      <!-- ============================================================ Open now -->
+      <TextBlock Text="Open now" Style="{StaticResource SectionTitle}" Margin="0,16,0,8" />
+      <ItemsControl ItemsSource="{Binding Grants}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="{x:Type vm:AccessGrantItem}">
+            <Border Style="{StaticResource SettingRow}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE785;" Style="{StaticResource Glyph}" FontSize="18" Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                           VerticalAlignment="Center" Margin="0,0,16,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Body}" TextTrimming="CharacterEllipsis">
+                    <Run Text="{Binding PortsText, Mode=OneWay}" FontWeight="SemiBold" />
+                    <Run Text="for" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Run Text="{Binding UserName, Mode=OneWay}" />
+                    <Run Text="{Binding Address, Mode=OneWay}" FontFamily="Cascadia Mono, Consolas" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                  </TextBlock>
+                  <TextBlock Text="{Binding UntilText}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="Close now" VerticalAlignment="Center" Command="{Binding RevokeCommand}" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="Nothing is open right now. When someone opens a port from the page, it shows here until its time is up."
+                 Style="{StaticResource Caption}" TextWrapping="Wrap" Visibility="{Binding Grants.Count, Converter={StaticResource ZeroToVisibility}}" />
+
+      <!-- ============================================================ People -->
+      <Grid Margin="0,28,0,8">
+        <StackPanel Margin="0,0,160,0">
+          <TextBlock Text="People" Style="{StaticResource SectionTitle}" Margin="0" />
+          <TextBlock Text="Each person has their own name and authenticator code, so you can see who opened what and turn one person off without affecting the others."
+                     Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+        <Button HorizontalAlignment="Right" VerticalAlignment="Top" Style="{DynamicResource AccentButtonStyle}" Command="{Binding AddPersonCommand}">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE8FA;" Style="{StaticResource Glyph}" FontSize="14" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <TextBlock Text="Add a person" Margin="8,0,0,0" />
+          </StackPanel>
+        </Button>
+      </Grid>
+      <ItemsControl ItemsSource="{Binding People}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="{x:Type vm:AccessPersonItem}">
+            <Border Style="{StaticResource SettingRow}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE77B;" Style="{StaticResource Glyph}" FontSize="18" VerticalAlignment="Center" Margin="0,0,16,0"
+                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Text="{Binding Name}" Style="{StaticResource Body}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding OpenText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"
+                             Foreground="{DynamicResource SystemFillColorSuccessBrush}" Visibility="{Binding OpenText, Converter={StaticResource NullToVisibility}}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                  <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding IsEnabled, Mode=OneWay}" Command="{Binding ToggleCommand}"
+                            ToolTip="Allow this person to sign in" AutomationProperties.Name="Allowed" Margin="0,0,16,0" />
+                  <Button Content="New code" Command="{Binding NewCodeCommand}" ToolTip="Show a new QR code for their authenticator app; the old one stops working" />
+                  <Button Style="{StaticResource SubtleButton}" Margin="8,0,0,0" ToolTip="Remove" AutomationProperties.Name="Remove person" Command="{Binding RemoveCommand}">
+                    <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" FontSize="14" />
+                  </Button>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Border Style="{StaticResource Card}" Padding="24" Visibility="{Binding People.Count, Converter={StaticResource ZeroToVisibility}}">
+        <StackPanel HorizontalAlignment="Center">
+          <TextBlock Text="&#xE77B;" Style="{StaticResource Glyph}" FontSize="36" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+          <TextBlock Text="Nobody added yet" Style="{StaticResource SectionTitle}" HorizontalAlignment="Center" Margin="0,12,0,4" />
+          <TextBlock Text="Add a person, then scan the QR code with an authenticator app on their phone."
+                     Style="{StaticResource Caption}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="480" />
+        </StackPanel>
+      </Border>
+
+      <!-- ============================================================ Ports -->
+      <Grid Margin="0,28,0,8">
+        <StackPanel Margin="0,0,200,0">
+          <TextBlock Text="Ports they can open" Style="{StaticResource SectionTitle}" Margin="0" />
+          <TextBlock Text="Turn on &quot;Allow temporary access&quot; when you edit a port on the Ports page. A closed or limited port then also lets in the address of whoever opened it."
+                     Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+        <Button HorizontalAlignment="Right" VerticalAlignment="Top" Content="Choose on the Ports page" Command="{Binding OpenPortsPageCommand}" />
+      </Grid>
+      <Border Style="{StaticResource Card}" Visibility="{Binding Ports.Count, Converter={StaticResource CountToVisibility}}">
+        <ItemsControl ItemsSource="{Binding Ports}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal" Margin="0,3">
+                <TextBlock Text="&#xE839;" Style="{StaticResource Glyph}" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock Text="{Binding}" Style="{StaticResource Body}" VerticalAlignment="Center" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+      <TextBlock Text="No port allows temporary access yet." Style="{StaticResource Caption}"
+                 Visibility="{Binding Ports.Count, Converter={StaticResource ZeroToVisibility}}" />
+
+      <!-- ============================================================ Settings -->
+      <TextBlock Text="Page settings" Style="{StaticResource SectionTitle}" Margin="0,28,0,8" />
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <StackPanel Margin="0,0,140,0">
+            <TextBlock Text="Port of the access page" Style="{StaticResource RowTitle}" />
+            <TextBlock Text="People open https://this-computer:port. TheFirewall allows this port in Windows Firewall while temporary access is on." Style="{StaticResource RowHint}" />
+          </StackPanel>
+          <TextBox Width="100" HorizontalAlignment="Right" VerticalAlignment="Center" HorizontalContentAlignment="Right"
+                   Text="{Binding PortText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Port of the access page" />
+        </Grid>
+      </Border>
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <StackPanel Margin="0,0,200,0">
+            <TextBlock Text="Longest time" Style="{StaticResource RowTitle}" />
+            <TextBlock Text="The most anyone can choose on the page. After that, they need a new code." Style="{StaticResource RowHint}" />
+          </StackPanel>
+          <ComboBox Width="170" HorizontalAlignment="Right" VerticalAlignment="Center" ItemsSource="{Binding Durations}" SelectedItem="{Binding MaxDuration}"
+                    AutomationProperties.Name="Longest time" />
+        </Grid>
+      </Border>
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <StackPanel Margin="0,0,200,0">
+            <TextBlock Text="Usual time" Style="{StaticResource RowTitle}" />
+            <TextBlock Text="Chosen for them on the page; they can pick a shorter or longer time up to the longest." Style="{StaticResource RowHint}" />
+          </StackPanel>
+          <ComboBox Width="170" HorizontalAlignment="Right" VerticalAlignment="Center" ItemsSource="{Binding Durations}" SelectedItem="{Binding DefaultDuration}"
+                    AutomationProperties.Name="Usual time" />
+        </Grid>
+      </Border>
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <StackPanel Margin="0,0,340,0">
+            <TextBlock Text="Certificate" Style="{StaticResource RowTitle}" />
+            <TextBlock Text="Secures the page with HTTPS. Use TheFirewall's own, or one from the computer's certificate store (Local Computer, Personal) with a private key." Style="{StaticResource RowHint}" />
+          </StackPanel>
+          <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Width="320">
+            <ComboBox ItemsSource="{Binding Certificates}" SelectedItem="{Binding Certificate}" AutomationProperties.Name="Certificate" />
+            <TextBlock Text="{Binding Certificate.Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Visibility="{Binding Certificate.Detail, Converter={StaticResource NullToVisibility}}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasChanges, Converter={StaticResource BoolToVisibility}}">
+        <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" MinWidth="100" Command="{Binding SaveSettingsCommand}" />
+        <Button Content="Undo" MinWidth="90" Margin="8,0,0,0" Command="{Binding UndoSettingsCommand}" />
+      </StackPanel>
+      <TextBlock Text="{Binding SettingsError}" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" Margin="0,6,0,0"
+                 Visibility="{Binding SettingsError, Converter={StaticResource NullToVisibility}}" />
+
+      <!-- ============================================================ How it stays safe -->
+      <Border Style="{StaticResource InfoBar}" Margin="0,24,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
+          <StackPanel Grid.Column="1" Margin="10,0,0,0">
+            <TextBlock Text="How it stays safe" Style="{StaticResource Body}" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Text="• Codes change every 30 seconds and each one works only once.&#x0a;• After 5 wrong tries in a minute an address has to wait, and wrong codes count as failed logins, so repeated guessing gets the address banned.&#x0a;• Only the address the request comes from is let in, only to the ports you allowed, and only until the time is up.&#x0a;• Secrets are stored so that only administrators and the service can read them. The page has no scripts and works on phones." />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
