@@ -427,7 +427,10 @@ jobs:
               $wrong = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = '000000' } -SkipCertificateCheck
               if ($wrong.Content -notmatch 'not correct') { throw 'A wrong code was not refused.' }
 
-              $verified = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = (Get-Totp $user.secret) } -SkipCertificateCheck
+              # Pasted codes often carry a non-breaking space ("669 144"); it must still work.
+              $totp = Get-Totp $user.secret
+              $pasted = $totp.Substring(0, 3) + [char]0x00A0 + $totp.Substring(3)
+              $verified = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = $pasted } -SkipCertificateCheck
               if ($verified.Content -notmatch 'name="token" value="([^"]+)"') { Write-Host $verified.Content; throw 'The right code did not lead to the port choice.' }
               $token = $Matches[1]
               $opened = Invoke-WebRequest "$page/open" -Method Post -Body @{ token = $token; port = 'citemp'; minutes = '30' } -SkipCertificateCheck

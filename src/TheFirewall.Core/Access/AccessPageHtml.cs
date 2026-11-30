@@ -53,9 +53,9 @@ public static class AccessPageHtml
         {(error is null ? string.Empty : $"<p class=\"error\">{E(error)}</p>")}
         <form method="post" action="/verify" autocomplete="off">
           <label for="name">Your name</label>
-          <input type="text" id="name" name="name" required maxlength="64" autocapitalize="off" autofocus>
+          <input type="text" id="name" name="name" required maxlength="64" autocapitalize="off" spellcheck="false" autofocus>
           <label for="code">Code</label>
-          <input type="text" id="code" name="code" class="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}">
+          <input type="text" id="code" name="code" class="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="32" spellcheck="false">
           <button type="submit">Continue</button>
         </form>
         """);

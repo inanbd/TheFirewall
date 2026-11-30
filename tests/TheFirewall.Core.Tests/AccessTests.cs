@@ -240,4 +240,37 @@ public sealed class AccessTests : IDisposable
     [InlineData(5, "5")]
     public void Access_page_offers_durations_up_to_the_longest(int max, string expected) =>
         Assert.Equal(expected, string.Join(",", AccessPageHtml.Durations(max)));
+
+    [Theory]
+    [InlineData("669144")]
+    [InlineData("669 144")]
+    [InlineData(" 669144 ")]
+    [InlineData("669-144")]
+    [InlineData("669\u00a0144")]
+    [InlineData("\u200b669144\u200b")]
+    [InlineData("\u2066669144\u2069")]
+    [InlineData("\uff16\uff16\uff19\uff11\uff14\uff14")]
+    [InlineData("\u0666\u0666\u0669\u0661\u0664\u0664")]
+    public void Pasted_codes_with_spaces_invisible_characters_or_other_digits_are_read(string pasted) =>
+        Assert.Equal("669144", Totp.DigitsOf(pasted));
+
+    [Fact]
+    public void A_pasted_code_with_an_invisible_character_opens_the_access_page()
+    {
+        var h = Create();
+        var secret = h.Secrets.CreateSecret("kaizar");
+        var code = CodeFor(h.Secrets, "kaizar", secret);
+        var pasted = "\u200b" + code[..3] + "\u00a0" + code[3..];
+        var result = h.Gate.Verify("\u200bKaizar\u00a0", pasted, IPAddress.Parse("203.0.113.9"));
+        Assert.Equal(AccessVerifyOutcome.Ok, result.Outcome);
+        Assert.Equal("Kaizar", AccessGate.CleanName("\u200eKaizar\u200b "));
+    }
+
+    [Fact]
+    public void Access_page_does_not_restrict_the_code_field_to_a_pattern()
+    {
+        var html = AccessPageHtml.SignIn();
+        Assert.DoesNotContain("pattern=", html, StringComparison.Ordinal);
+        Assert.Contains("inputmode=\"numeric\"", html, StringComparison.Ordinal);
+    }
 }

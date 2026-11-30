@@ -35,12 +35,30 @@ public static class Totp
     }
 
     /// <summary>
+    /// The digits of a typed or pasted code as ASCII: "669 144", "669-144", codes with invisible characters
+    /// (non-breaking or zero-width spaces) and digits of other scripts (e.g. full-width "６６９１４４") all count.
+    /// </summary>
+    public static string DigitsOf(string? code)
+    {
+        var digits = new StringBuilder(Digits);
+        foreach (char c in code ?? string.Empty)
+        {
+            if (char.IsDigit(c) && char.GetNumericValue(c) is >= 0 and <= 9 and var value)
+            {
+                digits.Append((char)('0' + (int)value));
+            }
+        }
+
+        return digits.ToString();
+    }
+
+    /// <summary>
     /// Checks a code against the current time step and the ones next to it (clocks drift a little). Returns the matching
     /// counter, or null. Codes at or before <paramref name="lastUsedCounter"/> are refused, so a code works only once.
     /// </summary>
     public static long? Verify(byte[] secret, string? code, DateTimeOffset now, long lastUsedCounter, int window = 1)
     {
-        var digits = new string((code ?? string.Empty).Where(char.IsAsciiDigit).ToArray());
+        var digits = DigitsOf(code);
         if (digits.Length != Digits)
         {
             return null;

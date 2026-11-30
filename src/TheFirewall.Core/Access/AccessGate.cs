@@ -50,6 +50,11 @@ public sealed class AccessGate(
         [.. s.Ports.Where(p => p.AllowTemporaryAccess)
             .Select(p => new AccessPortChoice(p.Id, p.Name, $"{FirewallPlanner.PortProtocolName(p.Protocol)} {p.Ports.Replace(",", ", ", StringComparison.Ordinal)}"))];
 
+    /// <summary>The typed name without invisible characters (zero-width spaces, direction marks) or surrounding spaces.</summary>
+    public static string CleanName(string? name) =>
+        new string((name ?? string.Empty).Where(c => char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)
+            .Select(c => char.IsWhiteSpace(c) ? ' ' : c).ToArray()).Trim();
+
     public AccessVerifyResult Verify(string? name, string? code, IPAddress client)
     {
         var s = settings();
@@ -65,7 +70,7 @@ public sealed class AccessGate(
             return new AccessVerifyResult(AccessVerifyOutcome.TooManyAttempts);
         }
 
-        var trimmed = (name ?? string.Empty).Trim();
+        var trimmed = CleanName(name);
         var user = s.Access.Users.FirstOrDefault(u => u.Enabled && u.Name.Equals(trimmed, StringComparison.CurrentCultureIgnoreCase));
         if (user is null || !secrets.Verify(user.Id, code, now))
         {
