@@ -24,6 +24,7 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
     {
         FirewallCoordinator? coordinator = null;
         IpcServer? server = null;
+        Access.AccessPageServer? accessPage = null;
         using var http = CreateHttpClient();
         if (!AcquireInstance())
         {
@@ -46,7 +47,15 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
                 () => Core.Firewall.FirewallPlanner.SanitizePrefix(coordinatorRef.Settings.General.FirewallRulePrefix),
                 loggerFactory.CreateLogger<WindowsFirewallManager>());
 
+            coordinator.SecureFile = SecureFiles.Restrict;
+            accessPage = new Access.AccessPageServer(coordinator, loggerFactory.CreateLogger<Access.AccessPageServer>());
+            coordinator.AccessHost = accessPage;
+
             await coordinator.StartAsync(stoppingToken).ConfigureAwait(false);
+
+            var accessPageRef = accessPage;
+            coordinator.SettingsSaved += saved => _ = accessPageRef.ApplyAsync(saved.Access);
+            await accessPage.ApplyAsync(coordinator.Settings.Access).ConfigureAwait(false);
 
             using (var self = WindowsIdentity.GetCurrent())
             {
@@ -95,6 +104,11 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
             if (server is not null)
             {
                 await server.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (accessPage is not null)
+            {
+                await accessPage.DisposeAsync().ConfigureAwait(false);
             }
 
             if (coordinator is not null)

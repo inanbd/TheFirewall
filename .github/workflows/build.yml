@@ -386,6 +386,84 @@ jobs:
             }
             if (Get-NetFirewallRule -DisplayName 'TheFirewall_Port_cigroup_*' -ErrorAction SilentlyContinue) { throw "The group port's rules were left behind." }
 
+            Write-Host '3g. Temporary access: an authenticator code opens a closed port for the address that asked.'
+            $accessFile = Join-Path $env:RUNNER_TEMP 'access-settings.json'
+            function Set-CiAccess([bool]$enabled, [string]$ports) {
+              & $svc export-settings $accessFile | Out-Null
+              $node = [System.Text.Json.Nodes.JsonNode]::Parse((Get-Content $accessFile -Raw))
+              $node['access']['enabled'] = [System.Text.Json.Nodes.JsonValue]::Create($enabled)
+              $node['access']['port'] = [System.Text.Json.Nodes.JsonValue]::Create(8443)
+              $node['ports'] = [System.Text.Json.Nodes.JsonNode]::Parse($ports)
+              Set-Content $accessFile $node.ToJsonString() -Encoding utf8
+              & $svc import-settings $accessFile
+              if ($LASTEXITCODE -ne 0) { throw "import-settings failed ($LASTEXITCODE)" }
+            }
+            function Get-Totp([string]$base32) {
+              $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+              $bits = ($base32.ToUpper().ToCharArray() | ForEach-Object { [Convert]::ToString($alphabet.IndexOf([string]$_), 2).PadLeft(5, '0') }) -join ''
+              $key = [byte[]]@(for ($i = 0; $i + 8 -le $bits.Length; $i += 8) { [Convert]::ToByte($bits.Substring($i, 8), 2) })
+              $message = [BitConverter]::GetBytes([long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 30))
+              [Array]::Reverse($message)
+              $hash = [System.Security.Cryptography.HMACSHA1]::new($key).ComputeHash($message)
+              $offset = $hash[19] -band 0x0F
+              $binary = (([int]$hash[$offset] -band 0x7F) -shl 24) -bor ([int]$hash[$offset + 1] -shl 16) -bor ([int]$hash[$offset + 2] -shl 8) -bor [int]$hash[$offset + 3]
+              ($binary % 1000000).ToString('000000')
+            }
+            $page = 'https://127.0.0.1:8443'
+            try {
+              Set-CiAccess $true '[{"id":"citemp","name":"CI temporary","protocol":"Tcp","ports":"45680","access":"Nobody","allowTemporaryAccess":true}]'
+              $newUser = Join-Path $env:RUNNER_TEMP 'access-user.json'
+              Set-Content $newUser '{"name":"CI admin"}' -Encoding utf8
+              $user = (& $svc call access.user.add "@$newUser" | Out-String) | ConvertFrom-Json
+              if (-not $user.secret) { throw 'No authenticator secret was returned for the new person.' }
+
+              $deadline = (Get-Date).AddSeconds(30)
+              do {
+                try { $landing = Invoke-WebRequest "$page/" -SkipCertificateCheck -TimeoutSec 5 } catch { Start-Sleep -Seconds 1 }
+              } until ($landing -or (Get-Date) -gt $deadline)
+              if (-not $landing -or $landing.Content -notmatch 'Temporary access') { & $svc call access.status | Write-Host; throw 'The access page did not answer.' }
+              Write-Host "   access page answered ($($landing.StatusCode)); headers: CSP=$($landing.Headers['Content-Security-Policy'])"
+
+              $wrong = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = '000000' } -SkipCertificateCheck
+              if ($wrong.Content -notmatch 'not correct') { throw 'A wrong code was not refused.' }
+
+              $verified = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = (Get-Totp $user.secret) } -SkipCertificateCheck
+              if ($verified.Content -notmatch 'name="token" value="([^"]+)"') { Write-Host $verified.Content; throw 'The right code did not lead to the port choice.' }
+              $token = $Matches[1]
+              $opened = Invoke-WebRequest "$page/open" -Method Post -Body @{ token = $token; port = 'citemp'; minutes = '30' } -SkipCertificateCheck
+              if ($opened.Content -notmatch 'open for') { Write-Host $opened.Content; throw 'The port was not opened.' }
+
+              $status = (& $svc call access.status | Out-String) | ConvertFrom-Json
+              Write-Host "   open accesses: $(@($status.grants) | ForEach-Object { "$($_.userName) $($_.address) $($_.portNames -join ',') until $($_.expiresUtc)" }); certificate $($status.certificate.subject) $($status.certificate.sha256)"
+              if (@($status.grants).Count -ne 1 -or $status.grants[0].address -ne '127.0.0.1') { throw 'The open access was not recorded for 127.0.0.1.' }
+              $deadline = (Get-Date).AddSeconds(30)
+              do {
+                Start-Sleep -Seconds 1
+                $allowed = "$((Get-NetFirewallRule -DisplayName 'TheFirewall_Port_citemp_Tcp_Allow_*' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter).RemoteAddress)"
+              } until (($allowed -match '127\.0\.0\.1') -or (Get-Date) -gt $deadline)
+              Write-Host "   allowed on the port: $allowed"
+              if ($allowed -notmatch '127\.0\.0\.1') { throw "The requester's address is not allowed on the port: $allowed" }
+              $pageRule = Get-NetFirewallRule -DisplayName 'TheFirewall_AccessPage' -ErrorAction SilentlyContinue
+              if (-not $pageRule -or "$(($pageRule | Get-NetFirewallPortFilter).LocalPort)" -ne '8443') { throw 'The access page port is not allowed in Windows Firewall.' }
+
+              $closed = Invoke-WebRequest "$page/close" -Method Post -Body @{ token = $token } -SkipCertificateCheck
+              if ($closed.Content -notmatch 'Closed') { throw 'Close now did not work.' }
+              $status = (& $svc call access.status | Out-String) | ConvertFrom-Json
+              if (@($status.grants).Count -ne 0) { throw 'The access is still open after Close now.' }
+
+              $activity = & $svc activity 60 | Out-String
+              if ($activity -notmatch 'Access page') { throw 'The wrong code was not recorded as a failed login.' }
+              if ($activity -notmatch 'Temporary access: CI admin opened') { throw 'Opening was not recorded in the activity feed.' }
+
+              $acl = Get-Acl (Join-Path $env:ProgramData 'TheFirewall\secure\access-secrets.json')
+              $who = @($acl.Access | ForEach-Object { $_.IdentityReference.Value }) | Sort-Object -Unique
+              Write-Host "   secrets readable by: $($who -join ', ')"
+              if ($who | Where-Object { $_ -notmatch 'SYSTEM|Administrators' }) { throw "The secrets file is readable by others: $who" }
+            }
+            finally {
+              Set-CiAccess $false '[]'
+            }
+
             Write-Host '4. Uninstalling removes the service and its firewall rules.'
             & $svc uninstall
             if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
