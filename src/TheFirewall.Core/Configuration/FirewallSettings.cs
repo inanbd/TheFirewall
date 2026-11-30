@@ -116,6 +116,12 @@ public sealed class AddressEntry
     public string Comment { get; set; } = string.Empty;
 
     public DateTimeOffset AddedUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>When set, the entry is removed from the whitelist at this time.</summary>
+    public DateTimeOffset? ExpiresUtc { get; set; }
+
+    /// <summary>Who added it, when not the administrator in the app (e.g. "Sam on the temporary access page").</summary>
+    public string AddedBy { get; set; } = string.Empty;
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RuleAction>))]

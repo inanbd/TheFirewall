@@ -156,11 +156,11 @@ public sealed class LocalTimeConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }
 
-/// <summary>Formats a ban end time: "Forever", "in 3 h"...</summary>
+/// <summary>Formats an end time: "in 3 h"..., or "Forever" (or the ConverterParameter) when there is none.</summary>
 public sealed class ExpiryConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        value is DateTimeOffset end ? RelativeTimeConverter.FormatFuture(end) : "Forever";
+        value is DateTimeOffset end ? RelativeTimeConverter.FormatFuture(end) : parameter as string ?? "Forever";
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }

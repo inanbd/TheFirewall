@@ -123,6 +123,10 @@ public sealed partial class TemporaryAccessViewModel(AppServices services) : Pag
     [ObservableProperty]
     public partial string? SettingsError { get; set; }
 
+    /// <summary>Whether people may also add addresses to the whitelist from the page (set in Settings).</summary>
+    [ObservableProperty]
+    public partial string WhitelistText { get; set; } = string.Empty;
+
     public IReadOnlyList<DurationChoice> Durations { get; } = [.. Steps.Select(m => new DurationChoice(m, DurationText(m)))];
 
     public ObservableCollection<CertificateChoice> Certificates { get; } = [];
@@ -213,6 +217,9 @@ public sealed partial class TemporaryAccessViewModel(AppServices services) : Pag
         try
         {
             saved = settings.Access;
+            WhitelistText = saved.AllowWhitelist
+                ? $"On: after signing in, people can also add an address to the whitelist ({Core.Access.AccessPageHtml.DaysText(saved.WhitelistDays)} filled in, or no time limit)."
+                : "Off: people can only open the ports below. You can allow it in Settings.";
             IsEnabled = saved.Enabled;
             Status = status;
             PortText = saved.Port.ToString(CultureInfo.InvariantCulture);
@@ -365,6 +372,9 @@ public sealed partial class TemporaryAccessViewModel(AppServices services) : Pag
 
     [RelayCommand]
     private void OpenPortsPage() => Services.Navigate?.Invoke("ports");
+
+    [RelayCommand]
+    private void OpenSettings() => Services.Navigate?.Invoke("settings");
 
     [RelayCommand]
     private void CopyText(string? text)

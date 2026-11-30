@@ -393,6 +393,12 @@ jobs:
               $node = [System.Text.Json.Nodes.JsonNode]::Parse((Get-Content $accessFile -Raw))
               $node['access']['enabled'] = [System.Text.Json.Nodes.JsonValue]::Create($enabled)
               $node['access']['port'] = [System.Text.Json.Nodes.JsonValue]::Create(8443)
+              $node['access']['allowWhitelist'] = [System.Text.Json.Nodes.JsonValue]::Create($enabled)
+              $node['access']['whitelistDays'] = [System.Text.Json.Nodes.JsonValue]::Create(14)
+              if (-not $enabled) {
+                $list = $node['whitelist'].AsArray()
+                foreach ($item in @($list | Where-Object { "$($_['addedBy'])" -like 'CI admin*' })) { [void]$list.Remove($item) }
+              }
               $node['ports'] = [System.Text.Json.Nodes.JsonNode]::Parse($ports)
               Set-Content $accessFile $node.ToJsonString() -Encoding utf8
               & $svc import-settings $accessFile
@@ -433,6 +439,18 @@ jobs:
               $verified = Invoke-WebRequest "$page/verify" -Method Post -Body @{ name = 'CI admin'; code = $pasted } -SkipCertificateCheck
               if ($verified.Content -notmatch 'name="token" value="([^"]+)"') { Write-Host $verified.Content; throw 'The right code did not lead to the port choice.' }
               $token = $Matches[1]
+              if ($verified.Content -notmatch 'name="address" value="127\.0\.0\.1"' -or $verified.Content -notmatch '<option value="14" selected>14 days</option>') {
+                Write-Host $verified.Content; throw 'The whitelist form is missing or not filled in.'
+              }
+              $tooLarge = Invoke-WebRequest "$page/whitelist" -Method Post -Body @{ token = $token; address = '10.0.0.0/8'; days = '14'; note = 'CI' } -SkipCertificateCheck
+              if ($tooLarge.Content -notmatch 'too large') { throw 'A /8 block was not refused.' }
+              $listed = Invoke-WebRequest "$page/whitelist" -Method Post -Body @{ token = $token; address = '198.51.100.77'; days = '14'; note = 'CI home' } -SkipCertificateCheck
+              if ($listed.Content -notmatch '198\.51\.100\.77 is on the whitelist until') { Write-Host $listed.Content; throw 'The address was not whitelisted.' }
+              & $svc export-settings $accessFile | Out-Null
+              $entry = ((Get-Content $accessFile -Raw | ConvertFrom-Json).whitelist | Where-Object { $_.value -eq '198.51.100.77' })
+              Write-Host "   whitelisted from the page: $($entry.value) '$($entry.comment)' by $($entry.addedBy) until $($entry.expiresUtc)"
+              if (-not $entry -or $entry.addedBy -ne 'CI admin (temporary access page)' -or -not $entry.expiresUtc) { throw 'The whitelist entry is wrong.' }
+              if (([DateTimeOffset]$entry.expiresUtc - [DateTimeOffset]::UtcNow).TotalDays -lt 13.9) { throw 'The time limit is not 14 days.' }
               $opened = Invoke-WebRequest "$page/open" -Method Post -Body @{ token = $token; port = 'citemp'; minutes = '30' } -SkipCertificateCheck
               if ($opened.Content -notmatch 'open for') { Write-Host $opened.Content; throw 'The port was not opened.' }
 
@@ -457,6 +475,7 @@ jobs:
               $activity = & $svc activity 60 | Out-String
               if ($activity -notmatch 'Access page') { throw 'The wrong code was not recorded as a failed login.' }
               if ($activity -notmatch 'Temporary access: CI admin opened') { throw 'Opening was not recorded in the activity feed.' }
+              if ($activity -notmatch 'added 198\.51\.100\.77 to the whitelist') { throw 'Whitelisting was not recorded in the activity feed.' }
 
               $acl = Get-Acl (Join-Path $env:ProgramData 'TheFirewall\secure\access-secrets.json')
               $who = @($acl.Access | ForEach-Object { $_.IdentityReference.Value }) | Sort-Object -Unique
@@ -466,6 +485,8 @@ jobs:
             finally {
               Set-CiAccess $false '[]'
             }
+            & $svc export-settings $accessFile | Out-Null
+            if ((Get-Content $accessFile -Raw | ConvertFrom-Json).whitelist | Where-Object { $_.value -eq '198.51.100.77' }) { throw 'The CI whitelist entry was left behind.' }
 
             Write-Host '4. Uninstalling removes the service and its firewall rules.'
             & $svc uninstall

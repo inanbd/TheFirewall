@@ -19,7 +19,8 @@ public sealed class AccessGate(
     TimeProvider time,
     Action<LoginEvent> reportFailure,
     Action<AccessGrant> opened,
-    Action<AccessGrant> closed)
+    Action<AccessGrant> closed,
+    Func<AddressEntry, CancellationToken, Task<AddressEntry>>? addToWhitelist = null)
 {
     public const string SourceName = "Access page";
     public const string SourceId = "access-page";
@@ -93,8 +94,124 @@ public sealed class AccessGate(
             sessions[token] = new Session { UserId = user.Id, UserName = user.Name, Address = address, ExpiresUtc = now + SessionTime };
         }
 
-        return new AccessVerifyResult(AccessVerifyOutcome.Ok, token, user.Name, PortChoices(s), Math.Min(s.Access.DefaultMinutes, s.Access.MaxMinutes),
-            s.Access.MaxMinutes);
+        return Page(s, token, user.Name, address);
+    }
+
+    private AccessVerifyResult Page(FirewallSettings s, string token, string userName, string address, string? notice = null, bool noticeIsError = false) =>
+        new(AccessVerifyOutcome.Ok, token, userName, PortChoices(s), Math.Min(s.Access.DefaultMinutes, s.Access.MaxMinutes), s.Access.MaxMinutes,
+            s.Access.AllowWhitelist && addToWhitelist is not null ? new AccessWhitelistOffer(address, s.Access.WhitelistDays, $"Added by {userName}") : null,
+            notice, noticeIsError);
+
+    /// <summary>The page to choose ports again (after adding to the whitelist), while the sign-in is still valid.</summary>
+    public AccessVerifyResult? Resume(string? token, IPAddress client, string? notice = null, bool noticeIsError = false)
+    {
+        var s = settings();
+        var now = time.GetUtcNow();
+        var address = IPUtility.Normalize(client).ToString();
+        Session? session;
+        lock (sessions)
+        {
+            Cleanup(now);
+            if (token is null || !sessions.TryGetValue(token, out session) || session.Address != address || session.GrantId is not null)
+            {
+                return null;
+            }
+        }
+
+        return s.Access.Enabled && s.Access.Users.Any(u => u.Id == session.UserId && u.Enabled)
+            ? Page(s, token, session.UserName, address, notice, noticeIsError)
+            : null;
+    }
+
+    /// <summary>
+    /// Adds an address (the person's own, or one they typed) to the whitelist, for a number of days or (0) without a
+    /// time limit. Only after a successful sign-in, and only when the administrator allowed it.
+    /// </summary>
+    public async Task<AccessWhitelistResult> WhitelistAsync(string? token, string? addressText, int days, string? note, IPAddress client,
+        CancellationToken cancellationToken = default)
+    {
+        var s = settings();
+        var now = time.GetUtcNow();
+        var address = IPUtility.Normalize(client).ToString();
+        Session? session;
+        lock (sessions)
+        {
+            Cleanup(now);
+            if (token is null || !sessions.TryGetValue(token, out session) || session.Address != address)
+            {
+                return new AccessWhitelistResult(null, "This page has expired. Start again and enter a new code.");
+            }
+        }
+
+        if (!s.Access.Enabled || !s.Access.AllowWhitelist || addToWhitelist is null ||
+            !s.Access.Users.Any(u => u.Id == session.UserId && u.Enabled))
+        {
+            return new AccessWhitelistResult(null, "Adding addresses to the whitelist is turned off.");
+        }
+
+        if (CheckWhitelistAddress(addressText, out var normalized) is { } problem)
+        {
+            return new AccessWhitelistResult(null, problem);
+        }
+
+        var cleanNote = CleanName(note);
+        var entry = new AddressEntry
+        {
+            Value = normalized,
+            Comment = cleanNote.Length == 0 ? $"Added by {session.UserName}" : cleanNote[..Math.Min(cleanNote.Length, MaxNoteLength)],
+            AddedUtc = now,
+            ExpiresUtc = days > 0 ? now.AddDays(Math.Min(days, MaxWhitelistDays)) : null,
+            AddedBy = $"{session.UserName} (temporary access page)",
+        };
+
+        try
+        {
+            return new AccessWhitelistResult(await addToWhitelist(entry, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new AccessWhitelistResult(null, ex.Message);
+        }
+    }
+
+    public const int MaxNoteLength = 200;
+
+    public const int MaxWhitelistDays = 3650;
+
+    private static readonly IPAddressRange[] NotWhitelistable =
+    [
+        IPAddressRange.FromCidr(IPAddress.Parse("0.0.0.0"), 8),
+        IPAddressRange.FromCidr(IPAddress.Parse("127.0.0.0"), 8),
+        IPAddressRange.FromCidr(IPAddress.Parse("224.0.0.0"), 3),
+        IPAddressRange.FromCidr(IPAddress.IPv6Any, 127),
+        IPAddressRange.FromCidr(IPAddress.Parse("ff00::"), 8),
+    ];
+
+    /// <summary>
+    /// Checks an address typed on the access page: one address, or a block of at most 256 IPv4 addresses (/24) or an
+    /// IPv6 /64. Returns why it can't be added, or null with the address in its usual form.
+    /// </summary>
+    public static string? CheckWhitelistAddress(string? text, out string normalized)
+    {
+        normalized = string.Empty;
+        var cleaned = CleanName(text).Replace(" ", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0 || !IPAddressRange.TryParse(cleaned, out var range))
+        {
+            return "Enter an IP address such as 203.0.113.7, or a block such as 203.0.113.0/24.";
+        }
+
+        if (range.SizeMinusOne > (range.IsIPv4 ? 255 : ulong.MaxValue))
+        {
+            return "That block is too large. Add one address, or a block of at most 256 addresses (/24); for IPv6 at most a /64.";
+        }
+
+        if (NotWhitelistable.Any(r => r.Overlaps(range)))
+        {
+            return "That address can't be added to the whitelist.";
+        }
+
+        normalized = range.ToFirewallString();
+        return null;
     }
 
     public AccessOpenResult Open(string? token, IReadOnlyCollection<string> portIds, int minutes, IPAddress client)

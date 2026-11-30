@@ -22,6 +22,15 @@ public sealed class AccessSettings
 
     /// <summary>People who may request access. Their authenticator secrets are stored separately, never in the settings.</summary>
     public List<AccessUser> Users { get; set; } = [];
+
+    /// <summary>
+    /// People who signed in on the access page may also add an address to the whitelist (their own address is filled in;
+    /// they may change it, and choose no time limit).
+    /// </summary>
+    public bool AllowWhitelist { get; set; }
+
+    /// <summary>Time limit offered by default for such whitelist entries, in days.</summary>
+    public int WhitelistDays { get; set; } = 30;
 }
 
 public sealed class AccessUser

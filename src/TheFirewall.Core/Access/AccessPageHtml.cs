@@ -24,6 +24,9 @@ public static class AccessPageHtml
         button { width:100%; margin-top:20px; padding:11px; font-size:16px; font-weight:600; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
         @media (prefers-color-scheme: dark) { button { color:#000; } }
         button.secondary { background:transparent; color:var(--bad); border:1px solid var(--line); }
+        button.outline { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+        hr { border:0; border-top:1px solid var(--line); margin:28px 0 8px; }
+        h2 { font-size:18px; margin:16px 0 4px; }
         .error { color:var(--bad); font-weight:600; }
         .good { color:var(--good); font-weight:600; }
         code { font-family:Consolas, monospace; }
@@ -60,44 +63,109 @@ public static class AccessPageHtml
         </form>
         """);
 
-    /// <summary>Step 2: choose ports and how long.</summary>
+    /// <summary>Step 2: choose ports and how long; and, when allowed, add an address to the whitelist.</summary>
     public static string Choose(AccessVerifyResult result, string address)
     {
-        var ports = new StringBuilder();
-        foreach (var port in result.Ports ?? [])
+        var notice = result.Notice is null ? string.Empty : $"<p class=\"{(result.NoticeIsError ? "error" : "good")}\">{E(result.Notice)}</p>";
+        string open;
+        if ((result.Ports ?? []).Count == 0)
         {
-            ports.Append(CultureInfo.InvariantCulture, $"""<label class="check"><input type="checkbox" name="port" value="{E(port.Id)}" checked> {E(port.Name)} <span class="muted">({E(port.Ports)})</span></label>""");
-        }
-
-        var options = new StringBuilder();
-        foreach (var minutes in Durations(result.MaxMinutes))
-        {
-            var selected = minutes == Nearest(result.DefaultMinutes, result.MaxMinutes) ? " selected" : string.Empty;
-            options.Append(CultureInfo.InvariantCulture, $"<option value=\"{minutes}\"{selected}>{E(DurationText(minutes))}</option>");
-        }
-
-        if (ports.Length == 0)
-        {
-            return Page($"""
-                <h1>Hello {E(result.UserName)}</h1>
+            open = """
                 <p class="error">No port allows temporary access yet.</p>
                 <p class="muted">An administrator can turn on "Allow temporary access" for a port on TheFirewall's Ports page.</p>
-                """);
+                """;
+        }
+        else
+        {
+            var ports = new StringBuilder();
+            foreach (var port in result.Ports ?? [])
+            {
+                ports.Append(CultureInfo.InvariantCulture, $"""<label class="check"><input type="checkbox" name="port" value="{E(port.Id)}" checked> {E(port.Name)} <span class="muted">({E(port.Ports)})</span></label>""");
+            }
+
+            var options = new StringBuilder();
+            foreach (var minutes in Durations(result.MaxMinutes))
+            {
+                var selected = minutes == Nearest(result.DefaultMinutes, result.MaxMinutes) ? " selected" : string.Empty;
+                options.Append(CultureInfo.InvariantCulture, $"<option value=\"{minutes}\"{selected}>{E(DurationText(minutes))}</option>");
+            }
+
+            open = $"""
+                <form method="post" action="/open">
+                  <input type="hidden" name="token" value="{E(result.Token)}">
+                  <label>Open</label>
+                  {ports}
+                  <label for="minutes">For</label>
+                  <select id="minutes" name="minutes">{options}</select>
+                  <button type="submit">Open for my address</button>
+                </form>
+                """;
         }
 
         return Page($"""
             <h1>Hello {E(result.UserName)}</h1>
+            {notice}
             <p class="muted">Your address: <code>{E(address)}</code>. Only this address will be let in.</p>
-            <form method="post" action="/open">
-              <input type="hidden" name="token" value="{E(result.Token)}">
-              <label>Open</label>
-              {ports}
-              <label for="minutes">For</label>
-              <select id="minutes" name="minutes">{options}</select>
-              <button type="submit">Open for my address</button>
-            </form>
+            {open}
+            {WhitelistForm(result)}
             """);
     }
+
+    private static string WhitelistForm(AccessVerifyResult result)
+    {
+        if (result.Whitelist is not { } offer)
+        {
+            return string.Empty;
+        }
+
+        var options = new StringBuilder();
+        foreach (var days in WhitelistDurations(offer.DefaultDays))
+        {
+            var selected = days == offer.DefaultDays ? " selected" : string.Empty;
+            options.Append(CultureInfo.InvariantCulture, $"<option value=\"{days}\"{selected}>{E(DaysText(days))}</option>");
+        }
+
+        options.Append("<option value=\"0\">No time limit</option>");
+        return $"""
+            <hr>
+            <h2>Add to the whitelist</h2>
+            <p class="muted">Whitelisted addresses are never banned and can always reach ports that are closed or limited, without a code.
+              Use it for an address you'll come back from, such as your home or office.</p>
+            <form method="post" action="/whitelist" autocomplete="off">
+              <input type="hidden" name="token" value="{E(result.Token)}">
+              <label for="address">Address</label>
+              <input type="text" id="address" name="address" value="{E(offer.Address)}" required maxlength="64" spellcheck="false" autocapitalize="off">
+              <p class="muted">Your address is filled in. You can enter another one, or a block of up to 256 addresses such as 203.0.113.0/24.</p>
+              <label for="days">Keep for</label>
+              <select id="days" name="days">{options}</select>
+              <label for="note">Note</label>
+              <input type="text" id="note" name="note" value="{E(offer.Note)}" maxlength="{AccessGate.MaxNoteLength}">
+              <button type="submit" class="outline">Add to the whitelist</button>
+            </form>
+            """;
+    }
+
+    /// <summary>Choices for how long a whitelist entry lasts, in days, including the administrator's default.</summary>
+    public static IEnumerable<int> WhitelistDurations(int defaultDays)
+    {
+        int[] steps = [1, 7, 30, 90, 365];
+        return steps.Append(defaultDays).Where(d => d is > 0 and <= AccessGate.MaxWhitelistDays).Distinct().Order();
+    }
+
+    public static string DaysText(int days) => days switch
+    {
+        1 => "1 day",
+        7 => "1 week",
+        365 => "1 year",
+        _ when days % 365 == 0 => $"{days / 365} years",
+        _ => $"{days} days",
+    };
+
+    /// <summary>"Added": what was put on the whitelist, and until when.</summary>
+    public static string WhitelistedNotice(Configuration.AddressEntry entry) =>
+        entry.ExpiresUtc is { } until
+            ? $"{entry.Value} is on the whitelist until {LocalTime(until)} (this server's time)."
+            : $"{entry.Value} is on the whitelist without a time limit.";
 
     /// <summary>Step 3: what is open now, with a button to close it.</summary>
     public static string Opened(AccessGrant grant, string token) => Page($"""
@@ -150,6 +218,8 @@ public static class AccessPageHtml
     private static string LocalTime(DateTimeOffset utc)
     {
         var local = utc.ToLocalTime();
-        return local.Date == DateTime.Today ? local.ToString("HH:mm", CultureInfo.InvariantCulture) : local.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
+        return local.Date == DateTime.Today ? local.ToString("HH:mm", CultureInfo.InvariantCulture)
+            : local.Year == DateTime.Today.Year ? local.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture)
+            : local.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture);
     }
 }

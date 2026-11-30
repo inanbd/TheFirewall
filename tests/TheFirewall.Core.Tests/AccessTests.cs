@@ -273,4 +273,104 @@ public sealed class AccessTests : IDisposable
         Assert.DoesNotContain("pattern=", html, StringComparison.Ordinal);
         Assert.Contains("inputmode=\"numeric\"", html, StringComparison.Ordinal);
     }
+
+    private Harness CreateWithWhitelist(List<AddressEntry> added)
+    {
+        var h = Create();
+        h.Settings.Access.AllowWhitelist = true;
+        h.Settings.Access.WhitelistDays = 30;
+        Harness? withWhitelist = null;
+        var gate = new AccessGate(() => h.Settings, h.Secrets, h.Grants, time, e => withWhitelist!.Failures.Add(e), g => withWhitelist!.Opened.Add(g),
+            g => withWhitelist!.Closed.Add(g), (entry, _) =>
+            {
+                added.Add(entry);
+                return Task.FromResult(entry);
+            });
+        withWhitelist = new Harness { Settings = h.Settings, Gate = gate, Secrets = h.Secrets, Grants = h.Grants };
+        return withWhitelist;
+    }
+
+    [Fact]
+    public async Task People_can_whitelist_their_address_with_the_default_time_limit_or_none()
+    {
+        var added = new List<AddressEntry>();
+        var h = CreateWithWhitelist(added);
+        var secret = h.Secrets.CreateSecret("kaizar");
+        var client = IPAddress.Parse("203.0.113.9");
+        var verified = h.Gate.Verify("Kaizar", CodeFor(h.Secrets, "kaizar", secret), client);
+        Assert.Equal(new AccessWhitelistOffer("203.0.113.9", 30, "Added by Kaizar"), verified.Whitelist);
+
+        var own = await h.Gate.WhitelistAsync(verified.Token, "203.0.113.9", 30, "Home", client, TestContext.Current.CancellationToken);
+        Assert.Null(own.Error);
+        Assert.Equal(("203.0.113.9", "Home", "Kaizar (temporary access page)"), (own.Entry!.Value, own.Entry.Comment, own.Entry.AddedBy));
+        Assert.Equal(time.GetUtcNow().AddDays(30), own.Entry.ExpiresUtc);
+
+        // Another address, without a time limit, and an empty note gets the default one.
+        var other = await h.Gate.WhitelistAsync(verified.Token, " 198.51.100.0/24 ", 0, "  ", client, TestContext.Current.CancellationToken);
+        Assert.Null(other.Error);
+        Assert.Equal(("198.51.100.0/24", "Added by Kaizar"), (other.Entry!.Value, other.Entry.Comment));
+        Assert.Null(other.Entry.ExpiresUtc);
+        Assert.Equal(2, added.Count);
+
+        // The page to open ports is still there afterwards.
+        Assert.NotNull(h.Gate.Resume(verified.Token, client, "Added"));
+
+        // Only from the address that signed in.
+        var elsewhere = await h.Gate.WhitelistAsync(verified.Token, "203.0.113.9", 30, null, IPAddress.Parse("198.51.100.5"), TestContext.Current.CancellationToken);
+        Assert.NotNull(elsewhere.Error);
+    }
+
+    [Theory]
+    [InlineData("203.0.113.0/16", "too large")]
+    [InlineData("0.0.0.0/0", "too large")]
+    [InlineData("127.0.0.1", "can't be added")]
+    [InlineData("::1", "can't be added")]
+    [InlineData("239.1.2.3", "can't be added")]
+    [InlineData("my home", "Enter an IP address")]
+    [InlineData("", "Enter an IP address")]
+    public void Unsafe_or_invalid_whitelist_addresses_are_refused(string text, string expected) =>
+        Assert.Contains(expected, AccessGate.CheckWhitelistAddress(text, out _), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("203.0.113.7", "203.0.113.7")]
+    [InlineData("203.0.113.0/24", "203.0.113.0/24")]
+    [InlineData("2001:db8::/64", "2001:db8::/64")]
+    [InlineData("\u200b203.0.113.7 ", "203.0.113.7")]
+    public void Whitelist_addresses_are_accepted_in_their_usual_form(string text, string expected)
+    {
+        Assert.Null(AccessGate.CheckWhitelistAddress(text, out var normalized));
+        Assert.Equal(expected, normalized);
+    }
+
+    [Fact]
+    public async Task Whitelisting_from_the_page_is_off_unless_allowed()
+    {
+        var added = new List<AddressEntry>();
+        var h = CreateWithWhitelist(added);
+        h.Settings.Access.AllowWhitelist = false;
+        var secret = h.Secrets.CreateSecret("kaizar");
+        var client = IPAddress.Parse("203.0.113.9");
+        var verified = h.Gate.Verify("Kaizar", CodeFor(h.Secrets, "kaizar", secret), client);
+        Assert.Null(verified.Whitelist);
+        Assert.DoesNotContain("/whitelist", AccessPageHtml.Choose(verified, "203.0.113.9"), StringComparison.Ordinal);
+        var refused = await h.Gate.WhitelistAsync(verified.Token, "203.0.113.9", 30, null, client, TestContext.Current.CancellationToken);
+        Assert.Contains("turned off", refused.Error, StringComparison.Ordinal);
+        Assert.Empty(added);
+    }
+
+    [Fact]
+    public void Access_page_offers_the_whitelist_form_with_the_address_filled_in()
+    {
+        var result = new AccessVerifyResult(AccessVerifyOutcome.Ok, "tok", "Sam", [], 60, 120,
+            new AccessWhitelistOffer("203.0.113.45", 14, "Added by Sam"), "203.0.113.45 is on the whitelist.");
+        var html = AccessPageHtml.Choose(result, "203.0.113.45");
+        Assert.Contains("action=\"/whitelist\"", html, StringComparison.Ordinal);
+        Assert.Contains("name=\"address\" value=\"203.0.113.45\"", html, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"14\" selected>14 days</option>", html, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"0\">No time limit</option>", html, StringComparison.Ordinal);
+        Assert.Contains("value=\"Added by Sam\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"good\">203.0.113.45 is on the whitelist.", html, StringComparison.Ordinal);
+        // Without ports to open, the whitelist form is still offered.
+        Assert.Contains("No port allows temporary access", html, StringComparison.Ordinal);
+    }
 }

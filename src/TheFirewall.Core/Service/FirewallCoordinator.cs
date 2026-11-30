@@ -131,7 +131,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             loggerFactory.CreateLogger<AccessSecretStore>(), SecureFile);
         accessGrants = new AccessGrantStore(Path.Combine(paths.DataDirectory, "access-grants.json"), loggerFactory.CreateLogger<AccessGrantStore>());
         accessSecrets.Prune(settings.Access.Users.Select(u => u.Id));
-        Access = new AccessGate(() => settings, accessSecrets, accessGrants, time, Submit, OnAccessOpened, OnAccessClosed);
+        Access = new AccessGate(() => settings, accessSecrets, accessGrants, time, Submit, OnAccessOpened, OnAccessClosed, AddAccessWhitelistAsync);
         ApplyWhitelistGroups();
 
         engine.ActivityAdded += entry => ActivityPublished?.Invoke(entry);
@@ -857,6 +857,79 @@ public sealed class FirewallCoordinator : IAsyncDisposable
     public AccessGrant RevokeAccess(AccessGrantRequest request) =>
         Access?.Revoke(request.GrantId) ?? throw new IpcException("That access has already ended.", IpcErrorCodes.NotFound);
 
+    /// <summary>
+    /// Adds an address from the access page to the whitelist. An address the administrator already whitelisted without
+    /// a time limit stays as it is; one with a time limit gets the later of the two.
+    /// </summary>
+    private async Task<AddressEntry> AddAccessWhitelistAsync(AddressEntry entry, CancellationToken cancellationToken)
+    {
+        var copy = SettingsStore.Clone(settings);
+        var existing = copy.Whitelist.FirstOrDefault(w => string.Equals(w.Value, entry.Value, StringComparison.OrdinalIgnoreCase));
+        AddressEntry result;
+        if (existing is not null && existing.ExpiresUtc is null)
+        {
+            Engine.Log(ActivityType.Info, $"Temporary access: {entry.AddedBy} tried to whitelist {entry.Value}, which is already on the whitelist without a time limit.");
+            return existing;
+        }
+
+        if (existing is not null)
+        {
+            existing.ExpiresUtc = entry.ExpiresUtc is null || entry.ExpiresUtc > existing.ExpiresUtc ? entry.ExpiresUtc : existing.ExpiresUtc;
+            existing.Comment = entry.Comment;
+            existing.AddedBy = entry.AddedBy;
+            result = existing;
+        }
+        else
+        {
+            copy.Whitelist.Add(entry);
+            result = entry;
+        }
+
+        var saved = await SaveSettingsAsync(copy, cancellationToken).ConfigureAwait(false);
+        if (!saved.Saved)
+        {
+            throw new InvalidOperationException("The address could not be added: " + string.Join(" ", saved.Errors));
+        }
+
+        var until = result.ExpiresUtc is { } expires
+            ? "until " + TimeZoneInfo.ConvertTime(expires, time.LocalTimeZone).ToString("g", CultureInfo.CurrentCulture)
+            : "without a time limit";
+        Engine.Log(ActivityType.Info, $"Temporary access: {result.AddedBy} added {result.Value} to the whitelist {until} ({result.Comment}).");
+        if (IPUtility.TryParseAddress(result.Value, out var single))
+        {
+            Engine.Unban([single.ToString()], $"Whitelisted by {result.AddedBy}");
+        }
+
+        return result;
+    }
+
+    /// <summary>Removes whitelist entries whose time limit has passed.</summary>
+    internal async Task<bool> RemoveExpiredWhitelistAsync(CancellationToken token)
+    {
+        var now = time.GetUtcNow();
+        if (!settings.Whitelist.Any(w => w.ExpiresUtc <= now))
+        {
+            return false;
+        }
+
+        var copy = SettingsStore.Clone(settings);
+        var expired = copy.Whitelist.Where(w => w.ExpiresUtc <= now).ToList();
+        copy.Whitelist.RemoveAll(w => w.ExpiresUtc <= now);
+        var saved = await SaveSettingsAsync(copy, token).ConfigureAwait(false);
+        if (!saved.Saved)
+        {
+            logger.LogWarning("Could not remove expired whitelist entries: {Errors}", string.Join(" ", saved.Errors));
+            return false;
+        }
+
+        foreach (var entry in expired)
+        {
+            Engine.Log(ActivityType.Info, $"Whitelist: {entry.Value}{(entry.Comment.Length > 0 ? $" ({entry.Comment})" : string.Empty)} reached its time limit and was removed.");
+        }
+
+        return true;
+    }
+
     private void OnAccessOpened(AccessGrant grant)
     {
         var until = TimeZoneInfo.ConvertTime(grant.ExpiresUtc, time.LocalTimeZone).ToString("g", CultureInfo.CurrentCulture);
@@ -1062,6 +1135,9 @@ public sealed class FirewallCoordinator : IAsyncDisposable
                 }
 
                 int expired = Engine.RunHousekeeping();
+                // Saving the settings rewrites the firewall rules itself.
+                await RemoveExpiredWhitelistAsync(token).ConfigureAwait(false);
+
                 foreach (var ended in accessGrants?.RemoveExpired(time.GetUtcNow()) ?? [])
                 {
                     Engine.Log(ActivityType.Info, $"Temporary access for {ended.UserName} ({ended.Address}) ended.");

@@ -142,6 +142,21 @@ internal sealed class AccessPageServer(FirewallCoordinator coordinator, ILogger 
             await Write(context, result.Grant is { } grant ? AccessPageHtml.Opened(grant, token) : AccessPageHtml.Message("Not opened", result.Error ?? "Please start again."))
                 .ConfigureAwait(false);
         });
+        web.MapPost("/whitelist", async context =>
+        {
+            var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
+            var token = form["token"].ToString();
+            var client = Client(context);
+            int.TryParse(form["days"].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out int days);
+            var result = await Gate.WhitelistAsync(token, form["address"].ToString(), days, form["note"].ToString(), client, context.RequestAborted)
+                .ConfigureAwait(false);
+            var notice = result.Entry is { } entry ? AccessPageHtml.WhitelistedNotice(entry) : result.Error ?? "The address was not added.";
+            var page = Gate.Resume(token, client, notice, noticeIsError: result.Entry is null);
+            await Write(context, page is not null
+                    ? AccessPageHtml.Choose(page, Normalize(client))
+                    : AccessPageHtml.Message(result.Entry is null ? "Not added" : "Added to the whitelist", notice))
+                .ConfigureAwait(false);
+        });
         web.MapPost("/close", async context =>
         {
             var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);

@@ -98,6 +98,14 @@ public sealed class DemoClient : IFirewallClient
         var s = new FirewallSettings();
         s.Whitelist.Add(new AddressEntry { Value = "203.0.113.0/24", Comment = "Head office", AddedUtc = DateTimeOffset.UtcNow.AddDays(-40) });
         s.Whitelist.Add(new AddressEntry { Value = "198.51.100.17", Comment = "Monitoring (uptime checks)", AddedUtc = DateTimeOffset.UtcNow.AddDays(-12) });
+        s.Whitelist.Add(new AddressEntry
+        {
+            Value = "192.0.2.44",
+            Comment = "Home",
+            AddedBy = "Alex (temporary access page)",
+            AddedUtc = DateTimeOffset.UtcNow.AddDays(-2),
+            ExpiresUtc = DateTimeOffset.UtcNow.AddDays(28),
+        });
         s.Blacklist.Add(new AddressEntry { Value = "45.141.84.0/24", Comment = "Known RDP brute-force network", AddedUtc = DateTimeOffset.UtcNow.AddDays(-5) });
         s.CustomRules.Add(new CustomFirewallRule
         {
@@ -205,6 +213,8 @@ public sealed class DemoClient : IFirewallClient
             Port = 8443,
             MaxMinutes = 480,
             DefaultMinutes = 120,
+            AllowWhitelist = true,
+            WhitelistDays = 30,
             Users =
             [
                 new AccessUser { Id = "demo-user-alex", Name = "Alex", CreatedUtc = DateTimeOffset.UtcNow.AddDays(-40) },

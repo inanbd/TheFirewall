@@ -194,6 +194,35 @@
           </Grid>
         </Border>
 
+        <!-- ============================================================ Temporary access page -->
+        <TextBlock Text="Temporary access page" Style="{StaticResource SectionTitle}" Margin="0,24,0,8" />
+        <Border Style="{StaticResource SettingRow}">
+          <Grid>
+            <StackPanel Margin="0,0,80,0">
+              <TextBlock Text="Let people add addresses to the whitelist" Style="{StaticResource RowTitle}" />
+              <TextBlock Style="{StaticResource RowHint}" TextWrapping="Wrap"
+                         Text="After signing in with their code, people can also put an address on the whitelist. Their own address is filled in with the time limit and a note below; they can enter another address (or a block of up to 256 addresses) and choose no time limit. Whitelisted addresses are never banned and can reach closed or limited ports without a code. You can remove them on the Allow &amp; block lists page." />
+              <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding AccessEnabled, Converter={StaticResource InverseBoolToVisibility}}">
+                <TextBlock Text="Temporary access is off, so nobody can use this yet." Style="{StaticResource Caption}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                <Button Style="{StaticResource LinkButton}" Content="Turn it on" Margin="8,0,0,0" Command="{Binding OpenTemporaryAccessCommand}" />
+              </StackPanel>
+            </StackPanel>
+            <CheckBox Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Right" VerticalAlignment="Center" IsChecked="{Binding AccessAllowWhitelist}"
+                      AutomationProperties.Name="Let people add addresses to the whitelist" />
+          </Grid>
+        </Border>
+        <Border Style="{StaticResource SettingRow}" IsEnabled="{Binding AccessAllowWhitelist}">
+          <Grid>
+            <StackPanel Margin="0,0,200,0">
+              <TextBlock Text="Time limit filled in" Style="{StaticResource RowTitle}" />
+              <TextBlock Text="When it is up, the address is taken off the whitelist again. People can pick another time, or none." Style="{StaticResource RowHint}" />
+            </StackPanel>
+            <ComboBox HorizontalAlignment="Right" VerticalAlignment="Center" Width="160" ItemsSource="{Binding WhitelistDayChoices}"
+                      SelectedItem="{Binding AccessWhitelistDays}" AutomationProperties.Name="Time limit filled in" />
+          </Grid>
+        </Border>
+
         <!-- ============================================================ Notifications -->
         <TextBlock Text="Notifications" Style="{StaticResource SectionTitle}" Margin="0,24,0,8" />
         <Border Style="{StaticResource SettingRow}">

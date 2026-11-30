@@ -85,6 +85,13 @@ public sealed class SettingsStore(string path, ILogger logger)
         s.BanPolicy ??= new BanPolicy();
         s.UserNames ??= new UserNamePolicy();
         s.Whitelist ??= [];
+        foreach (var entry in s.Whitelist.Concat(s.Blacklist ?? []))
+        {
+            entry.Value = (entry.Value ?? string.Empty).Trim();
+            entry.Comment ??= string.Empty;
+            entry.AddedBy ??= string.Empty;
+        }
+
         s.WhitelistGroups ??= [];
         s.IpGroups ??= [];
         s.Blacklist ??= [];
@@ -98,6 +105,7 @@ public sealed class SettingsStore(string path, ILogger logger)
         s.Access.CertificateThumbprint = new string((s.Access.CertificateThumbprint ?? string.Empty).Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
         s.Access.MaxMinutes = Math.Clamp(s.Access.MaxMinutes, 5, 7 * 24 * 60);
         s.Access.DefaultMinutes = Math.Clamp(s.Access.DefaultMinutes, 5, s.Access.MaxMinutes);
+        s.Access.WhitelistDays = Math.Clamp(s.Access.WhitelistDays, 1, 3650);
         foreach (var user in s.Access.Users)
         {
             user.Name = (user.Name ?? string.Empty).Trim();

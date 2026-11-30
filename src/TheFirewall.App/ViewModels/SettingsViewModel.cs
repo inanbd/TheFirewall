@@ -48,6 +48,14 @@ public sealed partial class SettingsViewModel : PageViewModel
     [ObservableProperty] public partial string InstantBanUserNames { get; set; } = string.Empty;
     [ObservableProperty] public partial string TruncateUserNameChars { get; set; } = string.Empty;
 
+    // ---- Temporary access page
+    [ObservableProperty] public partial bool AccessAllowWhitelist { get; set; }
+    [ObservableProperty] public partial DayChoice? AccessWhitelistDays { get; set; }
+    [ObservableProperty] public partial bool AccessEnabled { get; set; }
+
+    public IReadOnlyList<DayChoice> WhitelistDayChoices { get; } =
+        [.. new[] { 1, 7, 14, 30, 90, 180, 365 }.Select(d => new DayChoice(d, Core.Access.AccessPageHtml.DaysText(d)))];
+
     // ---- Notifications
     [ObservableProperty] public partial bool NotifyOnBan { get; set; }
     [ObservableProperty] public partial bool NotifyOnUnban { get; set; }
@@ -110,6 +118,11 @@ public sealed partial class SettingsViewModel : PageViewModel
         BanUnknownUserNamesImmediately = u.BanUnknownUserNamesImmediately;
         InstantBanUserNames = string.Join(Environment.NewLine, u.InstantBanUserNames);
         TruncateUserNameChars = u.TruncateUserNameChars;
+
+        AccessEnabled = s.Access.Enabled;
+        AccessAllowWhitelist = s.Access.AllowWhitelist;
+        AccessWhitelistDays = WhitelistDayChoices.FirstOrDefault(d => d.Days == s.Access.WhitelistDays) ??
+                              new DayChoice(s.Access.WhitelistDays, Core.Access.AccessPageHtml.DaysText(s.Access.WhitelistDays));
 
         NotifyOnBan = s.Notifications.NotifyOnBan;
         NotifyOnUnban = s.Notifications.NotifyOnUnban;
@@ -211,6 +224,9 @@ public sealed partial class SettingsViewModel : PageViewModel
                 u.InstantBanUserNames = Lines(InstantBanUserNames);
                 u.TruncateUserNameChars = TruncateUserNameChars ?? string.Empty;
 
+                s.Access.AllowWhitelist = AccessAllowWhitelist;
+                s.Access.WhitelistDays = AccessWhitelistDays?.Days ?? s.Access.WhitelistDays;
+
                 s.Notifications.NotifyOnBan = NotifyOnBan;
                 s.Notifications.NotifyOnUnban = NotifyOnUnban;
                 s.Notifications.NotifyOnSuccessfulLogin = NotifyOnSuccessfulLogin;
@@ -235,6 +251,9 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     [RelayCommand]
     private Task DiscardAsync() => RefreshAsync();
+
+    [RelayCommand]
+    private void OpenTemporaryAccess() => Services.Navigate?.Invoke("temporary-access");
 
     [RelayCommand]
     private async Task ToggleTrayAtSignInAsync()
@@ -414,4 +433,10 @@ public sealed partial class SettingsViewModel : PageViewModel
             UiDialogs.HandleError(ex, "Import failed");
         }
     }
+}
+
+/// <summary>A number of days in a list, e.g. 30 → "30 days".</summary>
+public sealed record DayChoice(int Days, string Text)
+{
+    public override string ToString() => Text;
 }

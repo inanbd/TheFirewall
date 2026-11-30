@@ -259,6 +259,15 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border Style="{StaticResource SettingRow}">
+        <Grid>
+          <StackPanel Margin="0,0,180,0">
+            <TextBlock Text="Adding addresses to the whitelist" Style="{StaticResource RowTitle}" />
+            <TextBlock Text="{Binding WhitelistText}" Style="{StaticResource RowHint}" />
+          </StackPanel>
+          <Button HorizontalAlignment="Right" VerticalAlignment="Center" Content="Change in Settings" Command="{Binding OpenSettingsCommand}" />
+        </Grid>
+      </Border>
       <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasChanges, Converter={StaticResource BoolToVisibility}}">
         <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" MinWidth="100" Command="{Binding SaveSettingsCommand}" />
         <Button Content="Undo" MinWidth="90" Margin="8,0,0,0" Command="{Binding UndoSettingsCommand}" />

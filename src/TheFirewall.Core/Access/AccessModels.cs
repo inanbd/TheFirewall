@@ -102,7 +102,21 @@ public enum AccessVerifyOutcome
     Disabled,
 }
 
+/// <param name="Whitelist">Set when the person may also add an address to the whitelist.</param>
+/// <param name="Notice">A message shown at the top of the page, e.g. after adding to the whitelist.</param>
+/// <param name="NoticeIsError">The message says why something did not work.</param>
 public sealed record AccessVerifyResult(AccessVerifyOutcome Outcome, string? Token = null, string? UserName = null,
-    IReadOnlyList<AccessPortChoice>? Ports = null, int DefaultMinutes = 0, int MaxMinutes = 0);
+    IReadOnlyList<AccessPortChoice>? Ports = null, int DefaultMinutes = 0, int MaxMinutes = 0,
+    AccessWhitelistOffer? Whitelist = null, string? Notice = null, bool NoticeIsError = false);
 
 public sealed record AccessOpenResult(AccessGrant? Grant, string? Error);
+
+/// <summary>What the whitelist form on the access page starts with.</summary>
+/// <param name="Address">The address the person is on.</param>
+/// <param name="DefaultDays">The time limit chosen for them (they may pick another one, or none).</param>
+/// <param name="Note">The note filled in for them.</param>
+public sealed record AccessWhitelistOffer(string Address, int DefaultDays, string Note);
+
+/// <param name="Entry">The whitelist entry that was added or updated.</param>
+/// <param name="Error">Why it was not added.</param>
+public sealed record AccessWhitelistResult(Configuration.AddressEntry? Entry, string? Error);

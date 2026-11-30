@@ -9,6 +9,17 @@
     <DataTemplate x:Key="AddedCell">
       <TextBlock Text="{Binding AddedUtc, Converter={StaticResource RelativeTime}}" ToolTip="{Binding AddedUtc, Converter={StaticResource LocalTime}}" VerticalAlignment="Center" />
     </DataTemplate>
+    <DataTemplate x:Key="UntilCell">
+      <TextBlock Text="{Binding ExpiresUtc, Converter={StaticResource Expiry}, ConverterParameter='No limit'}" VerticalAlignment="Center"
+                 ToolTip="{Binding ExpiresUtc, Converter={StaticResource LocalTime}}" />
+    </DataTemplate>
+    <DataTemplate x:Key="CommentCell">
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="{Binding Comment}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding AddedBy, StringFormat='by {0}'}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                   Visibility="{Binding AddedBy, Converter={StaticResource NullToVisibility}}" />
+      </StackPanel>
+    </DataTemplate>
   </UserControl.Resources>
   <Grid Margin="32,16,32,16">
     <Grid.RowDefinitions>
@@ -101,8 +112,9 @@
               <DataGrid x:Name="WhiteGrid" Style="{StaticResource ListGrid}" ItemsSource="{Binding Whitelist}">
                 <DataGrid.Columns>
                   <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Address" Binding="{Binding Value}" Width="240" MinWidth="240" FontFamily="Cascadia Mono, Consolas" />
-                  <DataGridTextColumn ElementStyle="{StaticResource CellText}" Header="Comment" Binding="{Binding Comment}" Width="*" />
+                  <DataGridTemplateColumn Header="Comment" Width="*" CellTemplate="{StaticResource CommentCell}" SortMemberPath="Comment" />
                   <DataGridTemplateColumn Header="Added" Width="130" MinWidth="130" CellTemplate="{StaticResource AddedCell}" SortMemberPath="AddedUtc" />
+                  <DataGridTemplateColumn Header="Until" Width="110" MinWidth="110" CellTemplate="{StaticResource UntilCell}" SortMemberPath="ExpiresUtc" />
                 </DataGrid.Columns>
               </DataGrid>
               <TextBlock Text="The whitelist is empty." Style="{StaticResource Caption}" HorizontalAlignment="Center" VerticalAlignment="Center"
