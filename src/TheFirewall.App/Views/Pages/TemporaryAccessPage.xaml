@@ -71,14 +71,19 @@
             </ItemsControl>
             <TextBlock Text="Certificate" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,10,0,0" />
             <TextBlock Text="{Binding CertificateText}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding FingerprintText, Converter={StaticResource NullToVisibility}}">
-              <TextBlock Style="{StaticResource Caption}" VerticalAlignment="Center" Text="SHA-256 " />
-              <TextBlock Text="{Binding FingerprintText}" Style="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="640" />
-              <Button Style="{StaticResource SubtleButton}" Margin="6,0,0,0" Padding="6,3" ToolTip="Copy" AutomationProperties.Name="Copy fingerprint"
-                      Command="{Binding CopyTextCommand}" CommandParameter="{Binding FingerprintText}">
+            <Grid Margin="0,2,0,0" Visibility="{Binding FingerprintText, Converter={StaticResource NullToVisibility}}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Style="{StaticResource Caption}" VerticalAlignment="Center" Text="SHA-256" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="1" Text="{Binding FingerprintText}" Style="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <Button Grid.Column="2" Style="{StaticResource SubtleButton}" Margin="6,0,0,0" Padding="6,3" VerticalAlignment="Center" ToolTip="Copy"
+                      AutomationProperties.Name="Copy fingerprint" Command="{Binding CopyTextCommand}" CommandParameter="{Binding FingerprintText}">
                 <TextBlock Text="&#xE8C8;" Style="{StaticResource Glyph}" FontSize="12" />
               </Button>
-            </StackPanel>
+            </Grid>
             <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                        Visibility="{Binding IsSelfSigned, Converter={StaticResource BoolToVisibility}}"
                        Text="Browsers warn about a self-signed certificate the first time. Check that the fingerprint they show matches this one, then continue." />
