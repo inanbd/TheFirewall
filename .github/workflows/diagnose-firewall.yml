@@ -1,0 +1,21 @@
+# Temporary: shows how a built-in rule is limited (removed after use).
+name: Diagnose firewall rules
+on: workflow_dispatch
+jobs:
+  diagnose:
+    runs-on: windows-2025
+    steps:
+      - shell: pwsh
+        run: |
+          foreach ($r in Get-NetFirewallRule -DisplayName 'WFD Driver-only*') {
+            $if = $r | Get-NetFirewallInterfaceFilter
+            $it = $r | Get-NetFirewallInterfaceTypeFilter
+            $ad = $r | Get-NetFirewallAddressFilter
+            $ap = $r | Get-NetFirewallApplicationFilter
+            "RULE $($r.DisplayName) | dir=$($r.Direction) enabled=$($r.Enabled) group=$($r.DisplayGroup) profile=$($r.Profile) edge=$($r.EdgeTraversalPolicy) interface='$($if.InterfaceAlias)' type='$($it.InterfaceType)' local='$($ad.LocalAddress)' remote='$($ad.RemoteAddress)' program='$($ap.Program)' enforcement=$($r.EnforcementStatus)"
+          }
+          $fw = New-Object -ComObject HNetCfg.FwPolicy2
+          foreach ($r in $fw.Rules) {
+            if ($r.Name -like 'WFD Driver-only*' -and $r.Direction -eq 1) { "COM  $($r.Name) | interfaces='$($r.Interfaces -join ',')' types='$($r.InterfaceTypes)' localAddr='$($r.LocalAddresses)' remote='$($r.RemoteAddresses)' app='$($r.ApplicationName)'" }
+          }
+          Get-NetAdapter | Format-Table Name, InterfaceDescription, Status -AutoSize | Out-String | Write-Host
