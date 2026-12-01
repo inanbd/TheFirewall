@@ -104,7 +104,7 @@ public partial class App : Application
             return;
         }
 
-        tray = new TrayIcon(client, settingsSession, page => ShowMainWindow(page), ExitApplication);
+        tray = new TrayIcon(client, settingsSession, page => ShowMainWindow(page), ExitApplication, () => _ = ExitAndStopProtectionAsync());
 
         if (!args.Contains("--tray") || args.Contains("--show"))
         {
@@ -324,6 +324,55 @@ public partial class App : Application
             singleInstance = null;
             Shutdown(0);
         });
+    }
+
+    /// <summary>
+    /// "Exit and stop protection": stops the protection service (with an administrator prompt when needed) and closes
+    /// the app, so nothing of TheFirewall keeps running. Opening TheFirewall or restarting Windows starts it again.
+    /// </summary>
+    private async Task ExitAndStopProtectionAsync()
+    {
+        var settings = services?.Settings.Current;
+        var message = "TheFirewall's service stops and this app closes, so nothing of TheFirewall keeps running.\n\n" +
+                      "• Failed logins are no longer watched and nobody new is banned.\n" +
+                      "• Addresses banned so far, and ports closed on the Ports page, stay blocked by Windows Firewall.\n";
+        if (settings?.Access.Enabled == true)
+        {
+            message += "• The temporary access page stops too. If you reach this server through a port that only opens from that page, " +
+                       "you can't open it again until the service runs.\n";
+        }
+
+        message += "\nProtection starts again when you open TheFirewall or restart Windows. Stop protection and exit?";
+        if (!UiDialogs.Confirm("Exit and stop protection", message, destructive: true))
+        {
+            return;
+        }
+
+        if (WindowsServiceControl.GetState() is ServiceInstallState.Running or ServiceInstallState.Starting or ServiceInstallState.Stopping)
+        {
+            if (tray is not null)
+            {
+                tray.StoppingOnPurpose = true;
+            }
+
+            var result = await WindowsServiceControl.RunVerbAsync("stop");
+            if (!result.Succeeded)
+            {
+                if (tray is not null)
+                {
+                    tray.StoppingOnPurpose = false;
+                }
+
+                if (!result.Cancelled)
+                {
+                    UiDialogs.Error("The service could not be stopped", (result.Error ?? "Unknown error.") + "\n\nTheFirewall is still running.");
+                }
+
+                return;
+            }
+        }
+
+        ExitApplication();
     }
 
     protected override void OnExit(ExitEventArgs e)

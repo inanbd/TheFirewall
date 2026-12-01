@@ -60,7 +60,8 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 - **User name rules** – instant-ban names such as `admin`/`root`, more forgiving limits for your real user names.
 - **Live activity feed and dashboard** – charts, top attacking countries, user names tried, targeted services.
 - **Tray icon** – green (protected), amber (paused), red (needs attention), grey (service not running), with
-  notifications when addresses are banned and quick pause/resume.
+  notifications when addresses are banned and quick pause/resume. **Exit and stop protection** stops the service and
+  closes the app, so nothing of TheFirewall keeps running until you open it again or restart Windows.
 - **Updates when you want them** – Settings → Check for updates shows the new version and what's new; Update now
   downloads it from GitHub, checks its SHA-256 checksum, installs it (MSI or portable) and opens TheFirewall again.
   TheFirewall never checks or updates by itself.

@@ -41,13 +41,18 @@ public sealed class TrayIcon : IDisposable
     private DateTime lastBalloonUtc = DateTime.MinValue;
     private string? balloonTarget;
     private bool wasConnected;
+    private readonly Action exitAndStop;
 
-    public TrayIcon(IFirewallClient client, SettingsSession settingsSession, Action<string?> openWindow, Action exit)
+    /// <summary>Set while the user stops the service on purpose, so no "service stopped" warning pops up.</summary>
+    public bool StoppingOnPurpose { get; set; }
+
+    public TrayIcon(IFirewallClient client, SettingsSession settingsSession, Action<string?> openWindow, Action exit, Action exitAndStop)
     {
         this.client = client;
         this.settingsSession = settingsSession;
         this.openWindow = openWindow;
         this.exit = exit;
+        this.exitAndStop = exitAndStop;
 
         icons[TrayState.Offline] = LoadIcon("TrayOffline.ico");
         icons[TrayState.Protected] = LoadIcon("TrayProtected.ico");
@@ -97,7 +102,7 @@ public sealed class TrayIcon : IDisposable
             {
             }
         }
-        else if (wasConnected && notifications.NotifyOnServiceProblems)
+        else if (wasConnected && notifications.NotifyOnServiceProblems && !StoppingOnPurpose)
         {
             ShowBalloon("TheFirewall service stopped", "Failed logins are not being monitored and no new addresses are banned.", WinForms.ToolTipIcon.Warning, null);
         }
@@ -284,6 +289,10 @@ public sealed class TrayIcon : IDisposable
 
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Exit (protection keeps running)", "", exit));
+        if (!client.IsDemo)
+        {
+            menu.Items.Add(Item("Exit and stop protection", "\uE7E8", exitAndStop));
+        }
         return menu;
     }
 
