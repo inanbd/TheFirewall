@@ -67,6 +67,7 @@ internal sealed class WindowsFirewallBackend : IFirewallBackend
                 result.Add(new FirewallRuleInfo
                 {
                     Name = DisplayName(rule.Name),
+                    RawName = rule.Name ?? string.Empty,
                     AppPackageId = Rule3(rule, r => r.LocalAppPackageId),
                     LocalUserOwner = Rule3(rule, r => r.LocalUserOwner),
                     LocalUserOwnerName = AccountName(Rule3(rule, r => r.LocalUserOwner)),

@@ -206,9 +206,13 @@ jobs:
 
               Write-Host '   Listening ports as the service sees them:'
               & $svc ports | Write-Host
-              $before = @((& $svc ports | Out-String) -split "`r?`n" | Where-Object { $_ -match '^TCP\s+45678\b' })
-              # Windows Server 2025 has an allow-everything rule owned by SYSTEM; it must not count for this non-SYSTEM program.
-              if ($before -match 'Feature Experience Pack|OOBE') { throw "A rule owned by another account was counted for this program: $before" }
+              $listing = & $svc ports | Out-String
+              $before = @($listing -split "`r?`n" | Where-Object { $_ -match '^TCP\s+45678\b' })
+              # Windows Server 2025 lists Store app rules ("Windows Feature Experience Pack", "Desktop App Web Viewer") as
+              # "allow everything for SYSTEM" without their package, but enforces them for the package only. They must
+              # never make a port count as open, for this program or for SYSTEM services such as lsass or WinRM.
+              $storeRules = @($listing -split "`r?`n" | Where-Object { $_ -match 'Feature Experience Pack|Desktop App Web Viewer|OOBE' })
+              if ($storeRules.Count -gt 0) { throw "Store app rules were counted as opening ports:`n$($storeRules -join "`n")" }
 
               Set-CiPort 'Nobody'
               $rules = Get-CiRules

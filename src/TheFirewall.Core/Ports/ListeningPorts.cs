@@ -99,6 +99,12 @@ public sealed class FirewallRuleInfo
     /// <summary>Package SID of the Microsoft Store app the rule is limited to; empty for ordinary rules.</summary>
     public string AppPackageId { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The name as stored, e.g. "@FirewallAPI.dll,-28775" or "@{MicrosoftWindows.Client.CBS_…?ms-resource://…}". The
+    /// latter belongs to a Store app package even when <see cref="AppPackageId"/> is empty (Windows Server 2025).
+    /// </summary>
+    public string RawName { get; set; } = string.Empty;
+
     /// <summary>SID of the rule's owner: the rule then only applies to programs running as that account.</summary>
     public string LocalUserOwner { get; set; } = string.Empty;
 
@@ -186,6 +192,13 @@ public static class PortReachability
             return;
         }
 
+        if (settings.Access.Enabled && protocol == RuleProtocol.Tcp && port.Port == settings.Access.Port && managed is null)
+        {
+            Set(port, PortExposure.Open, "Open to everyone: TheFirewall's temporary access page, where people sign in with their code. " +
+                                         "Banned addresses can't reach it.");
+            return;
+        }
+
         if (managed is not null)
         {
             var state = PortPolicy.Evaluate(managed, now, zone);
@@ -224,13 +237,19 @@ public static class PortReachability
         var matching = rules.Where(r => r.Enabled && AppliesTo(r, port, protocol, policy.CurrentProfiles) &&
                                         !r.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
 
+        // TheFirewall's own rules are left out above; its custom rules (Firewall rules page) count like any other.
+        var custom = settings.CustomRules.Where(r => r.Enabled && r.Direction == RuleDirection.Inbound && CustomApplies(r, port, protocol)).ToList();
+        var customBlock = custom.FirstOrDefault(r => r.Action == RuleAction.Block && IsAnyAddress(r.RemoteAddresses) && r.RemoteGroups.Count == 0);
         var blocking = matching.FirstOrDefault(r => !r.Allow && IsAnyAddress(r.RemoteAddresses));
-        if (blocking is not null)
+        if (blocking is not null || customBlock is not null)
         {
-            Set(port, PortExposure.Blocked, $"Blocked by the Windows Firewall rule \"{blocking.Name}\".");
+            Set(port, PortExposure.Blocked, blocking is not null
+                ? $"Blocked by the Windows Firewall rule \"{blocking.Name}\"."
+                : $"Blocked by \"{customBlock!.Name}\" on the Firewall rules page.");
             return;
         }
 
+        var customAllow = custom.Where(r => r.Action == RuleAction.Allow).ToList();
         var allowAll = matching.FirstOrDefault(r => r.Allow && IsAnyAddress(r.RemoteAddresses));
         if (allowAll is not null)
         {
@@ -238,10 +257,22 @@ public static class PortReachability
             return;
         }
 
+        if (customAllow.FirstOrDefault(r => IsAnyAddress(r.RemoteAddresses) && r.RemoteGroups.Count == 0) is { } customAll)
+        {
+            Set(port, PortExposure.Open, $"Open to everyone: allowed by \"{customAll.Name}\" on the Firewall rules page.");
+            return;
+        }
+
         var allowSome = matching.FirstOrDefault(r => r.Allow);
         if (allowSome is not null)
         {
-            Set(port, PortExposure.OpenToSome, $"Some addresses ({allowSome.RemoteAddresses}) may connect: allowed by \"{allowSome.Name}\"{OwnerNote(allowSome)}.");
+            Set(port, PortExposure.OpenToSome, $"Some addresses ({DescribeAddresses(allowSome.RemoteAddresses)}) may connect: allowed by \"{allowSome.Name}\"{OwnerNote(allowSome)}.");
+            return;
+        }
+
+        if (customAllow.FirstOrDefault() is { } customSome)
+        {
+            Set(port, PortExposure.OpenToSome, $"Only some addresses may connect: allowed by \"{customSome.Name}\" on the Firewall rules page.");
             return;
         }
 
@@ -294,13 +325,14 @@ public static class PortReachability
         }
 
         // Rules for a Microsoft Store app only apply to that app's processes, never to services and desktop programs.
-        if (!IsAny(rule.AppPackageId))
+        // On Windows Server 2025 such rules ("Windows Feature Experience Pack", "Desktop App Web Viewer") show no package
+        // and look like "allow everything for SYSTEM", but Windows enforces them for the package only.
+        if (IsStoreAppRule(rule))
         {
             return false;
         }
 
-        // A rule with an owner only applies to programs running as that account (e.g. "Windows Feature Experience
-        // Pack" on Windows Server 2025 allows everything, but only for programs running as SYSTEM).
+        // A rule with an owner only applies to programs running as that account.
         if (!IsAny(rule.LocalUserOwner) && !string.Equals(rule.LocalUserOwner.Trim(), port.UserSid, StringComparison.OrdinalIgnoreCase))
         {
             return false;
@@ -333,6 +365,58 @@ public static class PortReachability
         }
 
         return true;
+    }
+
+    /// <summary>True for rules that belong to a Microsoft Store app package (by package SID or by a "@{Package…}" name).</summary>
+    public static bool IsStoreAppRule(FirewallRuleInfo rule) =>
+        !IsAny(rule.AppPackageId) || rule.RawName.TrimStart().StartsWith("@{", StringComparison.Ordinal);
+
+    private static bool CustomApplies(CustomFirewallRule rule, ListeningPort port, RuleProtocol protocol)
+    {
+        if (rule.Protocol != RuleProtocol.Any && rule.Protocol != protocol)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rule.LocalPorts) && !PortListContains(rule.LocalPorts, port.Port))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rule.ProgramPath))
+        {
+            var app = Environment.ExpandEnvironmentVariables(rule.ProgramPath.Trim());
+            return port.ProcessPath is not null && string.Equals(Path.GetFullPathSafe(app), Path.GetFullPathSafe(port.ProcessPath), StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// "47.190.161.242/255.255.255.255,103.137.228.0/255.255.255.0,…" → "47.190.161.242, 103.137.228.0/24 and 7 more".
+    /// </summary>
+    public static string DescribeAddresses(string? list, int shown = 3)
+    {
+        var parts = (list ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Readable).ToList();
+        if (parts.Count <= shown + 1)
+        {
+            return string.Join(", ", parts);
+        }
+
+        return $"{string.Join(", ", parts.Take(shown))} and {parts.Count - shown} more";
+    }
+
+    private static string Readable(string entry)
+    {
+        var slash = entry.IndexOf('/', StringComparison.Ordinal);
+        if (slash > 0 && entry[(slash + 1)..].Contains('.', StringComparison.Ordinal) && System.Net.IPAddress.TryParse(entry[(slash + 1)..], out var mask) &&
+            mask.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var bits = mask.GetAddressBytes().Sum(b => System.Numerics.BitOperations.PopCount(b));
+            return bits == 32 ? entry[..slash] : $"{entry[..slash]}/{bits}";
+        }
+
+        return entry.EndsWith("/128", StringComparison.Ordinal) ? entry[..^4] : entry;
     }
 
     private static bool IsAny(string? value) => string.IsNullOrWhiteSpace(value) || value.Trim() == "*";

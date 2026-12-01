@@ -350,7 +350,8 @@ public class PackageRuleTests
     {
         var ownedBySystem = new Ports.FirewallRuleInfo
         {
-            Name = "Windows Feature Experience Pack",
+            Name = "Agent for SYSTEM",
+            RawName = "Agent for SYSTEM",
             Enabled = true,
             Allow = true,
             LocalUserOwner = "S-1-5-18",
@@ -371,4 +372,77 @@ public class PackageRuleTests
         Ports.PortReachability.Evaluate(unknownUser, [ownedBySystem], new Ports.FirewallPolicyInfo(), new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
         Assert.Equal(Ports.PortExposure.Blocked, unknownUser.Exposure);
     }
+
+    [Fact]
+    public void Store_app_rules_without_a_package_do_not_open_ports_for_system_services()
+    {
+        // What Windows Server 2025 reports for "Windows Feature Experience Pack" and "Desktop App Web Viewer": no package,
+        // owner SYSTEM, any port and address. Windows enforces them for the app package only (SYSAPPID condition).
+        Ports.FirewallRuleInfo StoreRule(string package) => new()
+        {
+            Name = "Windows Feature Experience Pack",
+            RawName = $"@{{{package}_1000.26100.275.0_x64__cw5n1h2txyewy?ms-resource://{package}/resources/ProductPkgDisplayName}}",
+            Enabled = true,
+            Allow = true,
+            LocalUserOwner = "S-1-5-18",
+            LocalUserOwnerName = @"NT AUTHORITY\SYSTEM",
+        };
+        Ports.ListeningPort Port(int number, string process) =>
+            new() { Protocol = "TCP", Port = number, Addresses = ["0.0.0.0"], ProcessName = process, UserSid = "S-1-5-18" };
+
+        foreach (var (number, process) in new[] { (47001, "System"), (49664, "lsass"), (49665, "wininit"), (443, "System") })
+        {
+            var port = Port(number, process);
+            Ports.PortReachability.Evaluate(port, [StoreRule("MicrosoftWindows.Client.CBS"), StoreRule("Microsoft.Win32WebViewHost")],
+                new Ports.FirewallPolicyInfo(), new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+            Assert.Equal(Ports.PortExposure.Blocked, port.Exposure);
+            Assert.DoesNotContain("Feature Experience", port.ExposureText, StringComparison.Ordinal);
+        }
+
+        Assert.True(Ports.PortReachability.IsStoreAppRule(StoreRule("MicrosoftWindows.Client.CBS")));
+        Assert.False(Ports.PortReachability.IsStoreAppRule(new Ports.FirewallRuleInfo { RawName = "@FirewallAPI.dll,-28775" }));
+    }
+
+    [Fact]
+    public void The_access_page_and_custom_rules_count_as_reachable()
+    {
+        var settings = new FirewallSettings();
+        settings.Access.Enabled = true;
+        settings.Access.Port = 8844;
+        settings.CustomRules.Add(new CustomFirewallRule { Name = "Partner API", Action = RuleAction.Allow, Protocol = RuleProtocol.Tcp, LocalPorts = "9000" });
+        settings.CustomRules.Add(new CustomFirewallRule
+        {
+            Name = "Office only", Action = RuleAction.Allow, Protocol = RuleProtocol.Tcp, LocalPorts = "9001", RemoteAddresses = "203.0.113.0/24",
+        });
+        settings.CustomRules.Add(new CustomFirewallRule { Name = "Never", Action = RuleAction.Block, Protocol = RuleProtocol.Tcp, LocalPorts = "9002" });
+        Ports.ListeningPort Port(int number) => new() { Protocol = "TCP", Port = number, Addresses = ["0.0.0.0"], ProcessName = "app" };
+        var allowAnything = new Ports.FirewallRuleInfo { Name = "Everything", RawName = "Everything", Enabled = true, Allow = true };
+
+        var page = Port(8844);
+        Ports.PortReachability.Evaluate(page, [], new Ports.FirewallPolicyInfo(), settings, DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal(Ports.PortExposure.Open, page.Exposure);
+        Assert.Contains("temporary access page", page.ExposureText, StringComparison.Ordinal);
+
+        var open = Port(9000);
+        Ports.PortReachability.Evaluate(open, [], new Ports.FirewallPolicyInfo(), settings, DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal((Ports.PortExposure.Open, true), (open.Exposure, open.ExposureText.Contains("Partner API", StringComparison.Ordinal)));
+
+        var some = Port(9001);
+        Ports.PortReachability.Evaluate(some, [], new Ports.FirewallPolicyInfo(), settings, DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal(Ports.PortExposure.OpenToSome, some.Exposure);
+
+        var blocked = Port(9002);
+        Ports.PortReachability.Evaluate(blocked, [allowAnything], new Ports.FirewallPolicyInfo(), settings, DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal(Ports.PortExposure.Blocked, blocked.Exposure);
+    }
+
+    [Theory]
+    [InlineData("47.190.161.242/255.255.255.255", "47.190.161.242")]
+    [InlineData("103.137.228.0/255.255.255.0,119.148.102.0/255.255.255.0", "103.137.228.0/24, 119.148.102.0/24")]
+    [InlineData("1.1.1.1/255.255.255.255,2.2.2.2/255.255.255.255,3.3.3.3/255.255.255.255,4.4.4.4/255.255.255.255,5.5.5.5/255.255.255.255",
+        "1.1.1.1, 2.2.2.2, 3.3.3.3 and 2 more")]
+    [InlineData("LocalSubnet", "LocalSubnet")]
+    [InlineData("2001:db8::1/128,2001:db8::/48", "2001:db8::1, 2001:db8::/48")]
+    public void Address_lists_from_windows_are_shortened(string list, string expected) =>
+        Assert.Equal(expected, Ports.PortReachability.DescribeAddresses(list));
 }
