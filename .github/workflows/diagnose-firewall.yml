@@ -7,16 +7,13 @@ jobs:
     steps:
       - shell: pwsh
         run: |
+          foreach ($r in Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $_.DisplayName -like 'WFD Driver-only*' -or $_.DisplayName -like 'Remote Desktop - User Mode*' }) {
+            "ACTIVE $($r.DisplayName) | enabled=$($r.Enabled) status=$($r.PrimaryStatus) enforcement=$($r.EnforcementStatus)"
+          }
+          "wlansvc service: $((Get-Service wlansvc -ErrorAction SilentlyContinue).Status)"
           $file = Join-Path $env:RUNNER_TEMP 'filters.xml'
           netsh wfp show filters file="$file" | Out-Null
           [xml]$x = Get-Content $file -Raw
-          $nodes = @($x.SelectNodes('//item[displayData/name]') | Where-Object { "$($_.displayData.name)" -like 'WFD Driver-only*' -and "$($_.layerKey)" -match 'RECV_ACCEPT' })
-          "WFD filters at the inbound accept layers: $($nodes.Count)"
-          foreach ($f in $nodes) {
-            "FILTER '$($f.displayData.name)' layer=$($f.layerKey) action=$($f.action.type) sublayer=$($f.subLayerKey)"
-            foreach ($c in $f.filterCondition.item) {
-              $v = $c.conditionValue
-              $value = ($v.ChildNodes | Where-Object { $_.Name -ne 'type' } | ForEach-Object { $_.InnerText }) -join ' '
-              "   $($c.fieldKey) $($c.matchType) $($v.type): $($value.Substring(0, [Math]::Min(200, $value.Length)))"
-            }
-          }
+          $names = @($x.SelectNodes('//item[displayData/name]') | Where-Object { "$($_.layerKey)" -eq 'FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4' } | ForEach-Object { "$($_.displayData.name)" } | Sort-Object -Unique)
+          "distinct filter names at RECV_ACCEPT_V4: $($names.Count)"
+          $names | ForEach-Object { "NAME $_" }
