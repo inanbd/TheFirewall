@@ -1,4 +1,4 @@
-# Temporary: shows how a built-in rule is limited (removed after use).
+# Temporary: shows how a built-in rule is enforced (removed after use).
 name: Diagnose firewall rules
 on: workflow_dispatch
 jobs:
@@ -7,15 +7,16 @@ jobs:
     steps:
       - shell: pwsh
         run: |
-          foreach ($r in Get-NetFirewallRule -DisplayName 'WFD Driver-only*') {
-            $if = $r | Get-NetFirewallInterfaceFilter
-            $it = $r | Get-NetFirewallInterfaceTypeFilter
-            $ad = $r | Get-NetFirewallAddressFilter
-            $ap = $r | Get-NetFirewallApplicationFilter
-            "RULE $($r.DisplayName) | dir=$($r.Direction) enabled=$($r.Enabled) group=$($r.DisplayGroup) profile=$($r.Profile) edge=$($r.EdgeTraversalPolicy) interface='$($if.InterfaceAlias)' type='$($it.InterfaceType)' local='$($ad.LocalAddress)' remote='$($ad.RemoteAddress)' program='$($ap.Program)' enforcement=$($r.EnforcementStatus)"
+          $file = Join-Path $env:RUNNER_TEMP 'filters.xml'
+          netsh wfp show filters file="$file" | Out-Null
+          [xml]$x = Get-Content $file -Raw
+          $nodes = @($x.SelectNodes('//item[displayData/name]') | Where-Object { "$($_.displayData.name)" -like 'WFD Driver-only*' -and "$($_.layerKey)" -match 'RECV_ACCEPT' })
+          "WFD filters at the inbound accept layers: $($nodes.Count)"
+          foreach ($f in $nodes) {
+            "FILTER '$($f.displayData.name)' layer=$($f.layerKey) action=$($f.action.type) sublayer=$($f.subLayerKey)"
+            foreach ($c in $f.filterCondition.item) {
+              $v = $c.conditionValue
+              $value = ($v.ChildNodes | Where-Object { $_.Name -ne 'type' } | ForEach-Object { $_.InnerText }) -join ' '
+              "   $($c.fieldKey) $($c.matchType) $($v.type): $($value.Substring(0, [Math]::Min(200, $value.Length)))"
+            }
           }
-          $fw = New-Object -ComObject HNetCfg.FwPolicy2
-          foreach ($r in $fw.Rules) {
-            if ($r.Name -like 'WFD Driver-only*' -and $r.Direction -eq 1) { "COM  $($r.Name) | interfaces='$($r.Interfaces -join ',')' types='$($r.InterfaceTypes)' localAddr='$($r.LocalAddresses)' remote='$($r.RemoteAddresses)' app='$($r.ApplicationName)'" }
-          }
-          Get-NetAdapter | Format-Table Name, InterfaceDescription, Status -AutoSize | Out-String | Write-Host
