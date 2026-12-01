@@ -7,34 +7,25 @@ jobs:
     steps:
       - shell: pwsh
         run: |
-          $names = 'Windows Feature Experience Pack', 'Desktop App Web Viewer'
-          foreach ($store in 'PersistentStore', 'ActiveStore') {
-            foreach ($r in Get-NetFirewallRule -PolicyStore $store | Where-Object { $names -contains $_.DisplayName -and $_.Direction -eq 'Inbound' }) {
-              $app = $r | Get-NetFirewallApplicationFilter
-              $sec = $r | Get-NetFirewallSecurityFilter
-              "$store | $($r.DisplayName) | id=$($r.Name) owner=$($r.Owner) package='$($app.Package)' status=$($r.PrimaryStatus) enforcement=$($r.EnforcementStatus) localUser='$($sec.LocalUser)' profile=$($r.Profile)"
-            }
-          }
           $file = Join-Path $env:RUNNER_TEMP 'filters.xml'
           netsh wfp show filters file="$file" | Out-Null
           $text = Get-Content $file -Raw
-          "filters.xml: $($text.Length) characters; mentions of the rule names: $(([regex]::Matches($text, 'Windows Feature Experience Pack|Desktop App Web Viewer')).Count)"
+          foreach ($needle in 'ServerCapability', 'Client.CBS', 'Win32WebViewHost', 'cw5n1h2txyewy') { "mentions of '$needle': $(([regex]::Matches($text, [regex]::Escape($needle))).Count)" }
           [xml]$x = $text
-          $nodes = $x.SelectNodes('//item[displayData/name]')
-          "filter items with a name: $($nodes.Count)"
-          $mine = @($nodes | Where-Object { $names -contains $_.displayData.name })
-          "filters named like the rules: $($mine.Count); layers: $(($mine | ForEach-Object { $_.layerKey } | Sort-Object -Unique) -join ', ')"
-          foreach ($f in ($mine | Where-Object { "$($_.layerKey)" -match 'RECV_ACCEPT|LISTEN' } | Select-Object -First 4)) {
-            "FILTER $($f.displayData.name) layer=$($f.layerKey) action=$($f.action.type) weight=$($f.effectiveWeight.uint64)"
+          $accept = @($x.SelectNodes('//item[layerKey]') | Where-Object { "$($_.layerKey)" -eq 'FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4' })
+          "filters at RECV_ACCEPT_V4: $($accept.Count)"
+          # Broad permits: no local port and no application condition.
+          $broad = @($accept | Where-Object {
+            "$($_.action.type)" -eq 'FWP_ACTION_PERMIT' -and
+            -not ($_.filterCondition.item | Where-Object { "$($_.fieldKey)" -in 'FWPM_CONDITION_IP_LOCAL_PORT', 'FWPM_CONDITION_ALE_APP_ID' }) })
+          "broad permit filters (any port, any program): $($broad.Count)"
+          foreach ($f in $broad) {
+            "BROAD '$($f.displayData.name)' provider=$($f.providerKey) sublayer=$($f.subLayerKey) weight=$($f.effectiveWeight.uint64)"
             foreach ($c in $f.filterCondition.item) {
               $v = $c.conditionValue
               $value = ($v.ChildNodes | Where-Object { $_.Name -ne 'type' } | ForEach-Object { $_.InnerText }) -join ' '
-              "   $($c.fieldKey) $($c.matchType) $($v.type): $($value.Substring(0, [Math]::Min(220, $value.Length)))"
+              "   $($c.fieldKey) $($c.matchType) $($v.type): $($value.Substring(0, [Math]::Min(160, $value.Length)))"
             }
           }
-          # A sample filter of an ordinary allow rule for comparison.
-          $sample = $nodes | Where-Object { "$($_.displayData.name)" -like 'Remote Desktop - User Mode (TCP-In)*' -and "$($_.layerKey)" -match 'RECV_ACCEPT_V4' } | Select-Object -First 1
-          if ($sample) {
-            "SAMPLE $($sample.displayData.name) layer=$($sample.layerKey)"
-            foreach ($c in $sample.filterCondition.item) { "   $($c.fieldKey) $($c.matchType) $($c.conditionValue.type)" }
-          }
+          $i = $text.IndexOf('ServerCapability')
+          if ($i -ge 0) { "CONTEXT: " + $text.Substring([Math]::Max(0, $i - 1500), 3000) -replace '\s+', ' ' }
