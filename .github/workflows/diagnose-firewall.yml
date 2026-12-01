@@ -1,0 +1,36 @@
+# Temporary: shows how Windows actually enforces two built-in app rules (removed after use).
+name: Diagnose firewall rules
+on: workflow_dispatch
+jobs:
+  diagnose:
+    strategy:
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - shell: pwsh
+        run: |
+          $names = 'Windows Feature Experience Pack', 'Desktop App Web Viewer'
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          foreach ($r in Get-NetFirewallRule | Where-Object { $names -contains $_.DisplayName }) {
+            $app = $r | Get-NetFirewallApplicationFilter
+            $port = $r | Get-NetFirewallPortFilter
+            $addr = $r | Get-NetFirewallAddressFilter
+            "RULE $($r.DisplayName) | dir=$($r.Direction) action=$($r.Action) enabled=$($r.Enabled) owner=$($r.Owner) package=$($app.Package) program=$($app.Program) proto=$($port.Protocol) localport=$($port.LocalPort) remote=$($addr.RemoteAddress) profile=$($r.Profile) store=$($r.PolicyStoreSourceType)"
+          }
+          $fw = New-Object -ComObject HNetCfg.FwPolicy2
+          foreach ($r in $fw.Rules) {
+            if ($names -contains $r.Name) { "COM  $($r.Name) | dir=$($r.Direction) enabled=$($r.Enabled) pkg='$($r.LocalAppPackageId)' owner='$($r.LocalUserOwner)'" }
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'filters.xml'
+          netsh wfp show filters file="$file" | Out-Null
+          [xml]$x = Get-Content $file
+          $items = @($x.wfpdiag.filters.item | Where-Object { $names -contains $_.displayData.name -and "$($_.layerKey)" -like '*RECV_ACCEPT*' })
+          "WFP filters for these rules at the inbound accept layers: $($items.Count)"
+          foreach ($f in ($items | Select-Object -First 6)) {
+            "WFP  $($f.displayData.name) | layer=$($f.layerKey) action=$($f.action.type)"
+            foreach ($c in $f.filterCondition.item) { "       $($c.fieldKey) $($c.matchType) $($c.conditionValue.type) $($c.conditionValue.OuterXml.Substring(0, [Math]::Min(300, $c.conditionValue.OuterXml.Length)))" }
+          }
+          # Is any SYSTEM-owned service port actually allowed by a filter without a package condition?
+          $plain = @($items | Where-Object { -not ($_.filterCondition.item | Where-Object { "$($_.fieldKey)" -eq 'FWPM_CONDITION_ALE_PACKAGE_ID' }) })
+          "Filters for these rules WITHOUT an app package condition: $($plain.Count)"
