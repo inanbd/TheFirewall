@@ -445,4 +445,21 @@ public class PackageRuleTests
     [InlineData("2001:db8::1/128,2001:db8::/48", "2001:db8::1, 2001:db8::/48")]
     public void Address_lists_from_windows_are_shortened(string list, string expected) =>
         Assert.Equal(expected, Ports.PortReachability.DescribeAddresses(list));
+
+    [Fact]
+    public void Rules_windows_does_not_enforce_do_not_open_ports()
+    {
+        // "WFD Driver-only (TCP-In)" is enabled for System on any port, but only enforced with a Wi-Fi Direct connection.
+        var wifiDirect = new Ports.FirewallRuleInfo { Name = "WFD Driver-only (TCP-In)", RawName = "WFD Driver-only (TCP-In)", Enabled = true, Allow = true, Protocol = 6, ApplicationName = "System" };
+        Ports.ListeningPort Port() => new() { Protocol = "TCP", Port = 445, Addresses = ["0.0.0.0"], ProcessName = "System", ProcessPath = "System" };
+
+        var unknown = Port();
+        Ports.PortReachability.Evaluate(unknown, [wifiDirect], new Ports.FirewallPolicyInfo(), new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal(Ports.PortExposure.Open, unknown.Exposure);
+
+        wifiDirect.IsEnforced = false;
+        var inactive = Port();
+        Ports.PortReachability.Evaluate(inactive, [wifiDirect], new Ports.FirewallPolicyInfo(), new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        Assert.Equal(Ports.PortExposure.Blocked, inactive.Exposure);
+    }
 }

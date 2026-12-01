@@ -113,6 +113,12 @@ public sealed class FirewallRuleInfo
 
     /// <summary>The rule only applies to the users in this list (SDDL); such rules are not counted.</summary>
     public string LocalUserAuthorizedList { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Whether Windows actually enforces the rule right now (null when unknown). Enabled rules that are not enforced,
+    /// such as "WFD Driver-only" without a Wi-Fi Direct connection, are not counted.
+    /// </summary>
+    public bool? IsEnforced { get; set; }
 }
 
 /// <summary>Windows Firewall settings for the network profiles that are active right now.</summary>
@@ -319,7 +325,7 @@ public static class PortReachability
 
     private static bool AppliesTo(FirewallRuleInfo rule, ListeningPort port, RuleProtocol protocol, int currentProfiles)
     {
-        if ((rule.Profiles & currentProfiles) == 0)
+        if ((rule.Profiles & currentProfiles) == 0 || rule.IsEnforced == false)
         {
             return false;
         }

@@ -10,7 +10,7 @@ namespace TheFirewall.Service.Windows;
 
 /// <summary>Lists listening TCP ports and bound UDP ports with their programs (IP Helper API) for the Ports page.</summary>
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsPortInspector(WindowsFirewallBackend firewall) : IPortInspector
+internal sealed class WindowsPortInspector(WindowsFirewallBackend firewall, RuleEnforcement? enforcement = null) : IPortInspector
 {
     private const int AfInet = 2;
     private const int AfInet6 = 23;
@@ -21,7 +21,19 @@ internal sealed class WindowsPortInspector(WindowsFirewallBackend firewall) : IP
     /// <summary>UDP sockets in the dynamic range are almost always outgoing (client) sockets, not services.</summary>
     private const int FirstDynamicPort = 49152;
 
-    public IReadOnlyList<FirewallRuleInfo> GetInboundRules() => firewall.GetInboundRules();
+    public IReadOnlyList<FirewallRuleInfo> GetInboundRules()
+    {
+        var rules = firewall.GetInboundRules();
+        if (enforcement?.Get() is { } enforced)
+        {
+            foreach (var rule in rules.Where(r => r.Enabled))
+            {
+                rule.IsEnforced = enforced.TryGetValue(rule.Name, out var isEnforced) ? isEnforced : null;
+            }
+        }
+
+        return rules;
+    }
 
     public FirewallPolicyInfo GetPolicy() => firewall.GetPolicyInfo();
 

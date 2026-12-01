@@ -308,30 +308,15 @@ internal sealed class SecurityInspector(ILogger logger) : ISecurityInspector
 
     private string RunPowerShell(string command)
     {
-        var powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-        using var process = Process.Start(new ProcessStartInfo(powershell, Core.Updates.UpdateScript.PowerShellArguments(command))
+        try
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        }) ?? throw new InvalidOperationException("Windows PowerShell could not be started.");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(TimeSpan.FromSeconds(60)))
-        {
-            process.Kill();
-            throw new InvalidOperationException("Windows PowerShell did not finish in time.");
+            return PowerShell.Run(command, TimeSpan.FromSeconds(60));
         }
-
-        if (process.ExitCode != 0)
+        catch (InvalidOperationException ex)
         {
-            var message = error.Result.Trim();
-            logger.LogWarning("PowerShell \"{Command}\" failed: {Error}", command, message);
-            throw new InvalidOperationException(message.Length > 0 ? message.Split('\n')[0].Trim() : $"Windows PowerShell ended with code {process.ExitCode}.");
+            logger.LogWarning("PowerShell \"{Command}\" failed: {Error}", command, ex.Message);
+            throw;
         }
-
-        return output.Result;
     }
 
     // ------------------------------------------------------------------ Audit policy

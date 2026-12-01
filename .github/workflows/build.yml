@@ -211,8 +211,9 @@ jobs:
               # Windows Server 2025 lists Store app rules ("Windows Feature Experience Pack", "Desktop App Web Viewer") as
               # "allow everything for SYSTEM" without their package, but enforces them for the package only. They must
               # never make a port count as open, for this program or for SYSTEM services such as lsass or WinRM.
-              $storeRules = @($listing -split "`r?`n" | Where-Object { $_ -match 'Feature Experience Pack|Desktop App Web Viewer|OOBE' })
-              if ($storeRules.Count -gt 0) { throw "Store app rules were counted as opening ports:`n$($storeRules -join "`n")" }
+              # The same goes for "WFD Driver-only", which Windows only enforces with a Wi-Fi Direct connection.
+              $storeRules = @($listing -split "`r?`n" | Where-Object { $_ -match 'Feature Experience Pack|Desktop App Web Viewer|OOBE|WFD Driver-only' })
+              if ($storeRules.Count -gt 0) { throw "Rules that Windows does not enforce for these programs were counted as opening ports:`n$($storeRules -join "`n")" }
 
               Set-CiPort 'Nobody'
               $rules = Get-CiRules
