@@ -17,7 +17,7 @@ public sealed class AccessGate(
     AccessSecretStore secrets,
     AccessGrantStore grants,
     TimeProvider time,
-    Action<LoginEvent> reportFailure,
+    Action<LoginEvent> report,
     Action<AccessGrant> opened,
     Action<AccessGrant> closed,
     Func<AddressEntry, CancellationToken, Task<AddressEntry>>? addToWhitelist = null)
@@ -75,7 +75,7 @@ public sealed class AccessGate(
         var user = s.Access.Users.FirstOrDefault(u => u.Enabled && u.Name.Equals(trimmed, StringComparison.CurrentCultureIgnoreCase));
         if (user is null || !secrets.Verify(user.Id, code, now))
         {
-            reportFailure(new LoginEvent
+            report(new LoginEvent
             {
                 IPAddress = address,
                 UserName = trimmed.Length == 0 ? null : trimmed[..Math.Min(trimmed.Length, 64)],
@@ -86,6 +86,18 @@ public sealed class AccessGate(
             });
             return new AccessVerifyResult(AccessVerifyOutcome.WrongCode);
         }
+
+        // A successful sign-in, shown in the activity feed like any other.
+        report(new LoginEvent
+        {
+            Kind = LoginEventKind.Successful,
+            IPAddress = address,
+            UserName = user.Name,
+            Source = SourceName,
+            SourceId = SourceId,
+            Timestamp = now,
+            LogText = "Signed in on the temporary access page",
+        });
 
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
         lock (sessions)

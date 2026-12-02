@@ -168,6 +168,28 @@ jobs:
             if (-not ($mine | Where-Object { $_ -match 'FailedLogin|Ignored' })) { Write-Host $activity; throw 'The failed Windows logon was not detected.' }
             if ($mine | Where-Object { $_ -match 'SuccessfulLogin' }) { throw 'A failed Windows logon was reported as a successful sign-in.' }
 
+            Write-Host '3b2. Remote Desktop sign-ins and reconnections (session log events 21 and 25) are successful sign-ins.'
+            $provider = 'Microsoft-Windows-TerminalServices-LocalSessionManager'
+            try {
+              New-WinEvent -ProviderName $provider -Id 21 -Payload @('CI\tfrdpuser', [uint32]7, '203.0.113.77')
+              New-WinEvent -ProviderName $provider -Id 25 -Payload @('CI\tfrdpuser', [uint32]7, '203.0.113.78')
+              New-WinEvent -ProviderName $provider -Id 21 -Payload @('CI\tfconsole', [uint32]1, 'LOCAL')
+            }
+            catch {
+              ((Get-WinEvent -ListProvider $provider).Events | Where-Object { $_.Id -in 21, 25 }) | ForEach-Object { Write-Host "event $($_.Id): $($_.Template)" }
+              throw "Could not write a Remote Desktop session event: $_"
+            }
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              Start-Sleep -Seconds 2
+              $activity = & $svc activity 200 | Out-String
+              $signIns = @($activity -split "`r?`n" | Where-Object { $_ -match 'SuccessfulLogin' -and $_ -match 'tfrdpuser' })
+            } until ($signIns.Count -ge 2 -or (Get-Date) -gt $deadline)
+            $signIns | ForEach-Object { Write-Host "   $_" }
+            if (-not ($signIns | Where-Object { $_ -match '203\.0\.113\.77' })) { Write-Host $activity; throw 'A Remote Desktop sign-in (event 21) was not shown.' }
+            if (-not ($signIns | Where-Object { $_ -match '203\.0\.113\.78' })) { Write-Host $activity; throw 'A Remote Desktop reconnection (event 25) was not shown.' }
+            if ($activity -match 'tfconsole') { throw 'A sign-in at the console was shown as a remote sign-in.' }
+
             Write-Host '3c. The service downloads and loads the country database (db-ip.com).'
             $deadline = (Get-Date).AddSeconds(150)
             do {
@@ -480,6 +502,7 @@ jobs:
               $activity = & $svc activity 60 | Out-String
               if ($activity -notmatch 'Access page') { throw 'The wrong code was not recorded as a failed login.' }
               if ($activity -notmatch 'Temporary access: CI admin opened') { throw 'Opening was not recorded in the activity feed.' }
+              if (-not (@($activity -split "`r?`n") | Where-Object { $_ -match 'SuccessfulLogin' -and $_ -match 'CI admin' })) { throw 'The sign-in on the access page was not shown as a successful sign-in.' }
               if ($activity -notmatch 'added 198\.51\.100\.77 to the whitelist') { throw 'Whitelisting was not recorded in the activity feed.' }
 
               $acl = Get-Acl (Join-Path $env:ProgramData 'TheFirewall\secure\access-secrets.json')

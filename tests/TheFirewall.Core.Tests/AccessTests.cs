@@ -141,9 +141,11 @@ public sealed class AccessTests : IDisposable
         h.Gate.Verify("Kaizar", "222222", client);
         Assert.Equal(AccessVerifyOutcome.TooManyAttempts, h.Gate.Verify("Kaizar", CodeFor(h.Secrets, "kaizar", secret), client).Outcome);
 
-        // A minute later the address may try again.
+        // A minute later the address may try again; the sign-in is reported as successful.
         time.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(AccessVerifyOutcome.Ok, h.Gate.Verify("Kaizar", CodeFor(h.Secrets, "kaizar", secret), client).Outcome);
+        var signIn = h.Failures[^1];
+        Assert.Equal((LoginEventKind.Successful, "Kaizar", AccessGate.SourceName), (signIn.Kind, signIn.UserName, signIn.Source));
     }
 
     [Fact]

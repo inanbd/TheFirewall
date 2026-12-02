@@ -29,17 +29,33 @@ public class EventXmlMatcherTests
         Assert.Null(EventXmlMatcher.Match(BuiltInSources.Find("rdp-success")!, Rdp4625, Now));
     }
 
-    [Fact]
-    public void Remote_desktop_sign_in_is_detected()
+    /// <summary>Remote Desktop session log: 21 = session logon succeeded, 25 = session reconnection succeeded.</summary>
+    internal static string RdpSession(int eventId, string address, string user = @"SERVER01\Administrator") => $"""
+        <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-TerminalServices-LocalSessionManager' Guid='(5d896912-022d-40aa-a3a8-4fa5515c76d7)'/><EventID>{eventId}</EventID><Version>0</Version><Level>4</Level><Task>0</Task><Opcode>0</Opcode><Keywords>0x1000000000000000</Keywords><TimeCreated SystemTime='2026-11-20T10:15:30.1234567Z'/><EventRecordID>99</EventRecordID><Correlation/><Execution ProcessID='1000' ThreadID='1100'/><Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel><Computer>SERVER01</Computer><Security UserID='S-1-5-18'/></System><UserData><EventXML xmlns='Event_NS'><User>{user}</User><SessionID>2</SessionID><Address>{address}</Address></EventXML></UserData></Event>
+        """;
+
+    [Theory]
+    [InlineData(21, "203.0.113.45")]
+    [InlineData(25, "203.0.113.45")]
+    [InlineData(21, "2001:db8::45")]
+    public void Remote_desktop_sign_ins_and_reconnections_are_detected(int eventId, string address)
     {
-        var xml = Rdp4625.Replace("<EventID>4625</EventID>", "<EventID>4624</EventID>").Replace("<Data Name='LogonType'>3</Data>", "<Data Name='LogonType'>10</Data>");
-        var evt = EventXmlMatcher.Match(BuiltInSources.Find("rdp-success")!, xml, Now);
+        var evt = EventXmlMatcher.Match(BuiltInSources.Find("rdp-success")!, RdpSession(eventId, address), Now);
         Assert.NotNull(evt);
         Assert.Equal(LoginEventKind.Successful, evt.Kind);
-        Assert.Equal("administrator", evt.UserName);
+        Assert.Equal(address, evt.IPAddress);
+        Assert.Equal("Administrator", evt.UserName);
+        Assert.Equal("RDP", evt.Source);
+    }
 
-        // A network logon (type 3, e.g. a file share) is not a Remote Desktop sign-in.
-        Assert.Null(EventXmlMatcher.Match(BuiltInSources.Find("rdp-success")!, xml.Replace("<Data Name='LogonType'>10</Data>", "<Data Name='LogonType'>3</Data>"), Now));
+    [Fact]
+    public void Console_sign_ins_and_other_session_events_are_not_remote_sign_ins()
+    {
+        var source = BuiltInSources.Find("rdp-success")!;
+        Assert.Null(EventXmlMatcher.Match(source, RdpSession(21, "LOCAL"), Now));
+        Assert.Null(EventXmlMatcher.Match(source, RdpSession(24, "203.0.113.45"), Now));
+        Assert.Null(EventXmlMatcher.Match(source, RdpSession(23, "203.0.113.45"), Now));
+        Assert.Equal("svc-backup", EventXmlMatcher.Match(source, RdpSession(25, "203.0.113.45", "svc-backup"), Now)!.UserName);
     }
 
     [Fact]

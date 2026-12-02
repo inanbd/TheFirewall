@@ -228,13 +228,15 @@ public static class BuiltInSources
                 CustomFailedRegex),
 
             // ------------------------------------------------------------------ Successful logins (activity feed + optional counter reset)
+            // Remote Desktop's own session log records every sign-in (21) and every reconnection to an existing session (25)
+            // with the client's address, without needing the "Logon: Success" audit policy. Security event 4624 would miss
+            // reconnections (logon type 7) and is often not written at all.
             Success(EventLog("rdp-success", "Remote Desktop sign-ins", "RDP", RemoteAccess,
-                "Successful Remote Desktop sign-ins (event 4624, logon type 10). Shown in the activity feed.",
-                "Security", "*[System[(EventID=4624)]] and *[EventData[Data[@Name='LogonType']='10']]",
-                X("//EventID", "^4624$"),
-                X("//Data[@Name='LogonType']", "^10$"),
-                X("//Data[@Name='IpAddress']", @"(?<ipaddress>.+)"),
-                X("//Data[@Name='TargetUserName']", @"^(?<username>.+)$", optional: true))),
+                "Successful Remote Desktop sign-ins and reconnections (Remote Desktop session log, events 21 and 25). Shown in the activity feed.",
+                "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "*[System[(EventID=21 or EventID=25)]]",
+                X("//EventID", "^(?<log>21|25)$"),
+                X("//Address", @"^(?<ipaddress>[0-9A-Fa-f:.]+)$"),
+                X("//User", @"^(?:[^\\]*\\)?(?<username>.+)$", optional: true))),
 
             Success(EventLog("ssh-success", "OpenSSH sign-ins", "SSH", RemoteAccess,
                 "Successful OpenSSH password or key sign-ins.",
