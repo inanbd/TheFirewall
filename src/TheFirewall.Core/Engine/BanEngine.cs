@@ -39,6 +39,15 @@ public sealed class BanEngine
     /// <summary>Administrators get two success events per sign-in (standard and elevated token); show them once.</summary>
     internal static readonly TimeSpan DuplicateSuccessWindow = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// SQL Server writes a success event for every connection, and one program opens many of them. Connections by the
+    /// same user from the same client within this window are shown once.
+    /// </summary>
+    internal static readonly TimeSpan RepeatedConnectionWindow = TimeSpan.FromMinutes(1);
+
+    /// <summary>Accounts Windows services run as. Their connections on the same computer say nothing about people signing in.</summary>
+    private static readonly string[] ServiceAccountPrefixes = [@"NT SERVICE\", @"NT AUTHORITY\", @"NT-AUTORITÄT\", @"AUTORITE NT\", @"IIS APPPOOL\"];
+
     public BanEngine(FirewallDatabase db, FirewallSettings settings, ILogger logger, TimeProvider? time = null, Func<string, string?>? countryLookup = null)
     {
         this.db = db;
@@ -88,6 +97,12 @@ public sealed class BanEngine
     {
         var ctx = context;
         var settings = ctx.Settings;
+        if (evt.LocalClient is not null)
+        {
+            ProcessLocalClient(evt, ctx);
+            return;
+        }
+
         if (!IPUtility.TryParseAddress(evt.IPAddress, out var address))
         {
             return;
@@ -107,13 +122,19 @@ public sealed class BanEngine
 
         if (!settings.BanPolicy.ProcessInternalAddresses && IPUtility.IsInternal(address))
         {
-            RecordIgnoredFailure(evt, ip, country, userName, eventTime, now, "Failed login from a local network address (not counted).");
+            RecordIgnoredFailure(evt, ip, country, userName, eventTime, now, "Failed login from a local network address (not counted)");
             return;
         }
 
         if (ctx.IsWhitelisted(address, ip))
         {
-            RecordIgnoredFailure(evt, ip, country, userName, eventTime, now, "Failed login from a whitelisted address (not counted).");
+            RecordIgnoredFailure(evt, ip, country, userName, eventTime, now, "Failed login from a whitelisted address (not counted)");
+            return;
+        }
+
+        if (!evt.Counted)
+        {
+            RecordIgnoredFailure(evt, ip, country, userName, eventTime, now, "Failed login (not counted)");
             return;
         }
 
@@ -219,7 +240,7 @@ public sealed class BanEngine
 
             if (!duplicate)
             {
-                var entry = AddActivity(ActivityType.FailedLogin, ip, country, evt.Source, userName, message, now);
+                var entry = AddActivity(ActivityType.FailedLogin, ip, country, evt.Source, userName, WithDetail(message, evt), now);
                 attempts.Failures.Add(new RecentFailure(eventTime, evt.SourceId, evt.Source, entry, Counted: !throttled));
             }
 
@@ -398,6 +419,67 @@ public sealed class BanEngine
     public void Log(ActivityType type, string message, string? ip = null) =>
         AddActivity(type, ip, ip is null ? null : countryLookup(ip), null, null, message, time.GetUtcNow());
 
+    /// <summary>
+    /// A login whose client has no address: a program on this computer, or a named pipe (SQL Server doesn't log where
+    /// those come from). There is nothing to ban, so it is only shown.
+    /// </summary>
+    private void ProcessLocalClient(LoginEvent evt, PolicyContext ctx)
+    {
+        var now = time.GetUtcNow();
+        var eventTime = evt.Timestamp > now ? now : evt.Timestamp;
+        var userName = ctx.NormalizeUserName(evt.UserName);
+        bool pipe = evt.LocalClient!.Contains("pipe", StringComparison.OrdinalIgnoreCase);
+        bool success = evt.Kind == LoginEventKind.Successful;
+        if (success && !pipe && IsServiceAccount(evt.UserName))
+        {
+            return;
+        }
+
+        lock (sync)
+        {
+            // A local program with a wrong password can fail every second: once a minute is enough to see it.
+            if (IsRepeatedSignIn(GetRecentAttempts(evt.LocalClient, eventTime), evt, userName, eventTime, RepeatedConnectionWindow))
+            {
+                return;
+            }
+        }
+
+        if (!success)
+        {
+            AddActivity(ActivityType.Ignored, null, null, evt.Source, userName,
+                WithDetail(pipe ? "Failed login over a named pipe, address not logged (not counted)" : "Failed login from this computer (not counted)", evt), now);
+            return;
+        }
+
+        AddActivity(ActivityType.SuccessfulLogin, null, null, evt.Source, userName,
+            pipe ? "Successful sign-in over a named pipe (address not logged)" : "Successful sign-in from this computer", now);
+    }
+
+    private static bool IsServiceAccount(string? userName) =>
+        userName is not null && ServiceAccountPrefixes.Any(p => userName.TrimStart('\'').StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsSqlServer(string source) => string.Equals(source, BuiltInSources.SqlServerSource, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Adds the log's own explanation to a message, e.g. "Failed login 1/5: Password did not match that for the login provided."</summary>
+    private static string WithDetail(string message, LoginEvent evt) => string.IsNullOrWhiteSpace(evt.Detail) ? message : $"{message}: {evt.Detail}";
+
+    /// <summary>
+    /// True when the same user's sign-in (or failure) from the same client was shown a moment ago: one sign-in can produce several
+    /// events (an administrator's standard and elevated token, or every connection a program opens).
+    /// Otherwise remembers this one.
+    /// </summary>
+    private static bool IsRepeatedSignIn(RecentAttempts attempts, LoginEvent evt, string? userName, DateTimeOffset eventTime, TimeSpan window)
+    {
+        var key = $"{evt.Kind}\n{evt.Source.ToUpperInvariant()}\n{userName?.ToUpperInvariant()}";
+        if (attempts.SignIns.TryGetValue(key, out var shown) && (eventTime - shown).Duration() <= window)
+        {
+            return true;
+        }
+
+        attempts.SignIns[key] = eventTime;
+        return false;
+    }
+
     private void HandleSuccess(LoginEvent evt, string ip, string? userName, string? country, DateTimeOffset eventTime, DateTimeOffset now)
     {
         List<long> removed = [];
@@ -405,22 +487,18 @@ public sealed class BanEngine
         {
             var attempts = GetRecentAttempts(ip, eventTime);
 
-            // One sign-in can produce several success events (an administrator's standard and elevated token).
-            if (attempts.LastSuccessUtc is { } lastSuccess && (eventTime - lastSuccess).Duration() <= DuplicateSuccessWindow &&
-                string.Equals(attempts.LastSuccessUser ?? string.Empty, userName ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(attempts.LastSuccessSource, evt.Source, StringComparison.OrdinalIgnoreCase))
+            if (IsRepeatedSignIn(attempts, evt, userName, eventTime, IsSqlServer(evt.Source) ? RepeatedConnectionWindow : DuplicateSuccessWindow))
             {
                 return;
             }
 
             attempts.LastSuccessUtc = eventTime;
-            attempts.LastSuccessUser = userName;
             attempts.LastSuccessSource = evt.Source;
-
             var record = db.GetRecord(ip);
-            if (record is not { IsBanned: true })
+            if (record is not { IsBanned: true } && !IsSqlServer(evt.Source))
             {
                 // Failed steps right before this sign-in were the client negotiating credentials, not an attack.
+                // (SQL Server never logs such steps: its failures are always real, often of another user or program.)
                 var handshake = attempts.Failures
                     .Where(f => string.Equals(f.Source, evt.Source, StringComparison.OrdinalIgnoreCase) &&
                                 eventTime - f.Time <= SignInHandshakeWindow && f.Time - eventTime <= TimeSpan.FromSeconds(2))
@@ -499,7 +577,7 @@ public sealed class BanEngine
                 return;
             }
 
-            var entry = AddActivity(ActivityType.Ignored, ip, country, evt.Source, userName, message, now);
+            var entry = AddActivity(ActivityType.Ignored, ip, country, evt.Source, userName, WithDetail(message, evt), now);
             attempts.Failures.Add(new RecentFailure(eventTime, evt.SourceId, evt.Source, entry, Counted: false));
         }
     }
@@ -513,6 +591,11 @@ public sealed class BanEngine
         }
 
         attempts.Failures.RemoveAll(f => (eventTime - f.Time).Duration() > TimeSpan.FromMinutes(1));
+        foreach (var stale in attempts.SignIns.Where(s => (eventTime - s.Value).Duration() > RepeatedConnectionWindow).Select(s => s.Key).ToList())
+        {
+            attempts.SignIns.Remove(stale);
+        }
+
         return attempts;
     }
 
@@ -521,7 +604,7 @@ public sealed class BanEngine
     /// (logs are delivered separately, so the failed step can arrive after the success).
     /// </summary>
     private static bool IsPartOfRecentSignIn(RecentAttempts attempts, LoginEvent evt, DateTimeOffset eventTime) =>
-        attempts.LastSuccessUtc is { } success &&
+        attempts.LastSuccessUtc is { } success && !IsSqlServer(evt.Source) &&
         string.Equals(attempts.LastSuccessSource, evt.Source, StringComparison.OrdinalIgnoreCase) &&
         success - eventTime <= SignInHandshakeWindow && eventTime - success <= TimeSpan.FromSeconds(2);
 
@@ -598,9 +681,10 @@ public sealed class BanEngine
 
         public DateTimeOffset? LastSuccessUtc { get; set; }
 
-        public string? LastSuccessUser { get; set; }
-
         public string? LastSuccessSource { get; set; }
+
+        /// <summary>When a sign-in was last shown, by source and user name.</summary>
+        public Dictionary<string, DateTimeOffset> SignIns { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed record RecentFailure(DateTimeOffset Time, string SourceId, string Source, ActivityEntry Entry, bool Counted)

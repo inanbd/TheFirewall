@@ -7,7 +7,7 @@ namespace TheFirewall.Core.Monitoring;
 
 /// <summary>
 /// Evaluates an event-log source's XPath/regex expressions against the XML of an event record.
-/// Every non-optional expression must match and at least one must yield an IP address.
+/// Every non-optional expression must match and at least one must yield an IP address (or say that the client is local).
 /// </summary>
 public static class EventXmlMatcher
 {
@@ -65,7 +65,7 @@ public static class EventXmlMatcher
             }
         }
 
-        if (capture.IPAddress is null)
+        if (capture.IPAddress is null && capture.Local is null)
         {
             return null;
         }
@@ -73,13 +73,16 @@ public static class EventXmlMatcher
         var timestamp = capture.Timestamp ?? ReadSystemTime(navigator) ?? now;
         return new LoginEvent
         {
-            IPAddress = capture.IPAddress,
+            IPAddress = capture.IPAddress ?? string.Empty,
+            LocalClient = capture.IPAddress is null ? capture.Local : null,
             UserName = capture.UserName,
             Source = string.IsNullOrWhiteSpace(capture.Source) ? source.Source : capture.Source,
             SourceId = source.Id,
             Kind = source.EventKind,
             Timestamp = timestamp,
             LogText = capture.Log ?? string.Join(" | ", logParts),
+            Detail = capture.Detail,
+            Counted = !capture.Uncounted,
             FailedAttemptsBeforeBan = source.FailedAttemptsBeforeBan,
         };
     }

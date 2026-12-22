@@ -12,6 +12,23 @@ public static class BuiltInSources
     public const string Web = "Web & FTP";
     public const string Other = "Other";
 
+    /// <summary>The source tag of SQL Server logins.</summary>
+    public const string SqlServerSource = "MSSQL";
+
+    public const string SqlServerFailedId = "mssql";
+    public const string SqlServerSuccessId = "mssql-success";
+
+    /// <summary>
+    /// The last insertion string of every SQL Server login event says where the client is: "[CLIENT: 203.0.113.5]",
+    /// "[CLIENT: &lt;local machine&gt;]" or "[CLIENT: &lt;named pipe&gt;]". Only the last one may be used, and it must
+    /// match completely: the strings before it hold the login and database name, which the client chooses freely.
+    /// </summary>
+    private const string SqlClientXPath = "(//Data)[last()]";
+
+    private const string SqlClientRegex = @"^\[CLIENTE?\s?:\s?(?:(?<local><[^>\]]*>)|(?<ipaddress>[^\]]+))\]$";
+
+    private const string SqlUserNameRegex = @"^(?!\[CLIENTE?\s?:)(?<username>.+)$";
+
     // Event log keyword "Audit Failure" (0x10000000000000).
     private const string AuditFailure = "band(Keywords,4503599627370496)";
 
@@ -100,14 +117,15 @@ public static class BuiltInSources
                 """(?<timestamp_utc>\d\d\d\d\-\d\d\-\d\d\s\d\d\:\d\d\:\d\d)\s[^\s]+\sPOST\s\/RDWeb\/Pages\/[^\/]+\/login\.aspx\s[^\s]+\s[0-9]+\s-\s(?<ipaddress>[^\s]+).*\s(?<log>200)\s[^\n]+"""),
 
             // ------------------------------------------------------------------ Databases
-            EventLog("mssql", "Microsoft SQL Server", "MSSQL", Databases,
-                "Failed SQL Server logins (event 18456). Failures caused by an unavailable database are ignored.",
-                "Application", "*[System[(EventID=18456)]]",
+            // 18456 login failed, 18452 untrusted domain, 18470 login disabled, 18486 login locked out.
+            EventLog(SqlServerFailedId, "Microsoft SQL Server", SqlServerSource, Databases,
+                "Failed SQL Server logins (events 18456, 18452, 18470 and 18486). Failures caused by an unavailable database, and logins from this computer itself, are shown but not counted.",
+                "Application", "*[System[(EventID=18456 or EventID=18452 or EventID=18470 or EventID=18486)]]",
                 X("//Provider[contains(@Name,'MSSQL')]", string.Empty),
-                X("//EventID", @"^(?<log>18456)$"),
-                X("(//Data)[1]", @"^(?<username>.+)$", optional: true),
-                X("(//Data)[2]", @"^(?:(?!Reason:\sFailed\sto\sopen\sthe(?:\sexplicitly\sspecified)?\sdatabase)(?:.))+$"),
-                X("(//Data)[3]", @"\[CLIENTE?\s?:\s?(?<ipaddress>[^\]]+)\]")),
+                X("//EventID", @"^(?<log>18456|18452|18470|18486)$"),
+                X("(//Data)[1]", SqlUserNameRegex, optional: true),
+                X("(//Data)[2]", @"^(?!\[CLIENTE?\s?:)(?:[^:\[\]]{1,24}:\s)?(?<detail>(?<uncounted>Failed\sto\sopen\sthe(?:\sexplicitly\sspecified)?\sdatabase)?.+)$", optional: true),
+                X(SqlClientXPath, SqlClientRegex)),
 
             EventLog("mysql", "MySQL / MariaDB", "MySQL", Databases,
                 "'Access denied for user' errors written to the Application log by MySQL or MariaDB.",
@@ -249,13 +267,15 @@ public static class BuiltInSources
                 X("//EventID", "^257$"),
                 X("//Data", @"Authentication\spassed\sby\s(?<ipaddress>.+)"))),
 
-            Success(EventLog("mssql-success", "SQL Server sign-ins", "MSSQL", Databases,
-                "Successful SQL Server logins (event 18454). Can be very noisy on busy servers.",
-                "Application", "*[System[(EventID=18454)]]",
+            // SQL Server only writes these events when its login auditing includes successful logins (see SqlServerAuditing).
+            // 18453 is a Windows account, 18454 a SQL Server login and 18455 a login on older versions.
+            Success(EventLog(SqlServerSuccessId, "SQL Server sign-ins", SqlServerSource, Databases,
+                "Successful SQL Server logins with a Windows account or a SQL Server login (events 18453, 18454 and 18455). Repeated connections by the same user are shown once a minute.",
+                "Application", "*[System[(EventID=18453 or EventID=18454 or EventID=18455)]]",
                 X("//Provider[contains(@Name,'MSSQL')]", string.Empty),
-                X("//EventID", "^18454$"),
-                X("(//Data)[1]", @"^(?<username>.+)$", optional: true),
-                X("(//Data)[2]", @"\[CLIENTE?\s?:\s?(?<ipaddress>[^\]]+)\]")), enabled: false),
+                X("//EventID", "^(?<log>18453|18454|18455)$"),
+                X("(//Data)[1]", SqlUserNameRegex, optional: true),
+                X(SqlClientXPath, SqlClientRegex))),
 
             Success(EventLog("custom-eventlog-success", "Custom application sign-ins", "Custom", Other,
                 "'thefirewall success login, ip address: ..., source: ..., user: ...' messages in the Application log.",

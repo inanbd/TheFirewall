@@ -75,6 +75,15 @@ public sealed class MatchCapture
 
     public string? Log { get; private set; }
 
+    /// <summary>The client when the log names it without an address (group "local"), e.g. "&lt;local machine&gt;".</summary>
+    public string? Local { get; private set; }
+
+    /// <summary>Why the login failed (group "detail").</summary>
+    public string? Detail { get; private set; }
+
+    /// <summary>The group "uncounted" matched: the failure is shown but does not count towards a ban.</summary>
+    public bool Uncounted { get; private set; }
+
     public DateTimeOffset? Timestamp { get; private set; }
 
     /// <summary>
@@ -126,6 +135,15 @@ public sealed class MatchCapture
                     break;
                 case "log":
                     Log = group.Value.Trim();
+                    break;
+                case "local":
+                    Local = group.Value.Trim();
+                    break;
+                case "detail":
+                    Detail = group.Value.Trim();
+                    break;
+                case "uncounted":
+                    Uncounted = true;
                     break;
                 case "timestamp":
                     Timestamp = ParseTimestamp(group.Value, timestampFormat, assumeUtc: false) ?? Timestamp;

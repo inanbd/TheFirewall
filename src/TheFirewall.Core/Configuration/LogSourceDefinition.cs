@@ -26,7 +26,7 @@ public sealed class EventXPathExpression
 
     /// <summary>
     /// Regular expression applied to each selected node. Named groups: ipaddress, ipaddress_exact, username,
-    /// source, source_NAME, log, timestamp, timestamp_utc. Empty means the node only has to exist.
+    /// source, source_NAME, log, detail, local, uncounted, timestamp, timestamp_utc. Empty means the node only has to exist.
     /// </summary>
     public string Regex { get; set; } = string.Empty;
 

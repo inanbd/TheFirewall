@@ -301,6 +301,8 @@ public sealed class LogFileMonitor : ILoginMonitor
                     results.Add(new LoginEvent
                     {
                         IPAddress = capture.IPAddress,
+                        Detail = capture.Detail,
+                        Counted = !capture.Uncounted,
                         UserName = capture.UserName,
                         Source = string.IsNullOrWhiteSpace(capture.Source) ? def.Source : capture.Source,
                         SourceId = def.Id,

@@ -296,6 +296,86 @@ public sealed class BanEngineTests : IDisposable
         Assert.Equal(1, db.GetRecord("198.51.100.84")!.FailedCount);
     }
 
+    private LoginEvent Sql(string? ip, string? user, bool success = false, double secondsOffset = 0, string? local = null, string? detail = null, bool counted = true) => new()
+    {
+        IPAddress = ip ?? string.Empty,
+        LocalClient = local,
+        UserName = user,
+        Source = "MSSQL",
+        SourceId = success ? "mssql-success" : "mssql",
+        Kind = success ? LoginEventKind.Successful : LoginEventKind.Failed,
+        Detail = detail,
+        Counted = counted,
+        Timestamp = time.GetUtcNow().AddSeconds(secondsOffset),
+    };
+
+    [Fact]
+    public void Sql_server_failures_next_to_a_sign_in_stay_visible_and_count()
+    {
+        // A website and an attacker can share an address, and SQL Server only logs real failures.
+        var engine = CreateEngine();
+        engine.Process(Sql("198.51.100.90", "sa", detail: "Password did not match that for the login provided."));
+        engine.Process(Sql("198.51.100.90", "webshop", success: true, secondsOffset: 1));
+        engine.Process(Sql("198.51.100.90", "sa", secondsOffset: 2));
+
+        Assert.Equal(2, db.GetRecord("198.51.100.90")!.FailedCount);
+        var failures = StoredActivity(ActivityType.FailedLogin);
+        Assert.Equal(2, failures.Count);
+        Assert.Contains(failures, f => f.Message!.EndsWith(": Password did not match that for the login provided.", StringComparison.Ordinal));
+        Assert.Single(StoredActivity(ActivityType.SuccessfulLogin));
+    }
+
+    [Fact]
+    public void Repeated_sql_server_connections_are_shown_once_a_minute_per_user()
+    {
+        var engine = CreateEngine();
+        for (int i = 0; i < 50; i++)
+        {
+            engine.Process(Sql("198.51.100.91", "webshop", success: true, secondsOffset: i));
+            engine.Process(Sql("198.51.100.91", "reports", success: true, secondsOffset: i));
+        }
+
+        Assert.Equal(2, StoredActivity(ActivityType.SuccessfulLogin).Count);
+        time.Advance(TimeSpan.FromMinutes(2));
+        engine.Process(Sql("198.51.100.91", "webshop", success: true));
+        Assert.Equal(3, StoredActivity(ActivityType.SuccessfulLogin).Count);
+    }
+
+    [Fact]
+    public void Sql_server_logins_from_this_computer_are_shown_and_never_counted()
+    {
+        var engine = CreateEngine();
+        engine.Process(Sql(null, @"SHOP\alex", success: true, local: "<local machine>"));
+        engine.Process(Sql(null, @"NT SERVICE\SQLSERVERAGENT", success: true, local: "<local machine>")); // a Windows service, not a person
+        engine.Process(Sql(null, "backup", success: true, local: "<named pipe>"));
+        for (int i = 0; i < 20; i++)
+        {
+            engine.Process(Sql(null, "sa", local: "<local machine>", detail: "An error occurred while evaluating the password.", secondsOffset: i));
+        }
+
+        var signIns = StoredActivity(ActivityType.SuccessfulLogin);
+        Assert.Equal(2, signIns.Count);
+        Assert.All(signIns, a => Assert.Null(a.IPAddress));
+        Assert.Contains(signIns, a => a.Message == "Successful sign-in from this computer");
+        Assert.Contains(signIns, a => a.Message == "Successful sign-in over a named pipe (address not logged)");
+        var failure = Assert.Single(StoredActivity(ActivityType.Ignored));
+        Assert.Equal("Failed login from this computer (not counted): An error occurred while evaluating the password.", failure.Message);
+        Assert.Equal(0, bansChanged);
+    }
+
+    [Fact]
+    public void Failures_of_an_unavailable_database_are_shown_but_not_counted()
+    {
+        var engine = CreateEngine();
+        for (int i = 0; i < 10; i++)
+        {
+            engine.Process(Sql("198.51.100.92", "webshop", detail: "Failed to open the explicitly specified database 'shop'.", counted: false, secondsOffset: i * 5));
+        }
+
+        Assert.Equal(0, db.GetRecord("198.51.100.92")?.FailedCount ?? 0);
+        Assert.NotEmpty(StoredActivity(ActivityType.Ignored));
+    }
+
     [Fact]
     public void Ban_forever_turns_an_existing_ban_permanent_without_escalating()
     {

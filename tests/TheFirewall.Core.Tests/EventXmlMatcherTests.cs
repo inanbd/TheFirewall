@@ -86,13 +86,66 @@ public class EventXmlMatcherTests
         Assert.Equal("MSSQL", evt.Source);
     }
 
-    [Fact]
-    public void Sql_server_database_unavailable_is_ignored()
+    /// <summary>An event as SQL Server 2022 writes it (every insertion string starts with a space, except the login).</summary>
+    internal static string SqlEvent(int id, params string[] data) => $"""
+        <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='MSSQL$SQLEXPRESS'/><EventID Qualifiers='49152'>{id}</EventID><Version>0</Version><Level>0</Level><Task>4</Task><Opcode>0</Opcode><Keywords>0x90000000000000</Keywords><TimeCreated SystemTime='2026-11-20T10:00:00.000Z'/><EventRecordID>1</EventRecordID><Channel>Application</Channel><Computer>SQL01</Computer><Security/></System><EventData>{string.Concat(data.Select(d => $"<Data>{System.Security.SecurityElement.Escape(d)}</Data>"))}<Binary>184800000E000000</Binary></EventData></Event>
+        """;
+
+    [Theory]
+    [InlineData(18453, @"SHOP\alex", "alex")]  // a Windows account
+    [InlineData(18454, "webshop", "webshop")]  // a SQL Server login
+    [InlineData(18455, "webshop", "webshop")]  // SQL Server 2005 and older
+    public void Sql_server_sign_ins_are_shown_for_every_kind_of_login(int id, string login, string user)
     {
-        const string xml = """
-            <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='MSSQLSERVER'/><EventID Qualifiers='49152'>18456</EventID><Channel>Application</Channel></System><EventData><Data>appuser</Data><Data> Reason: Failed to open the explicitly specified database 'db'.</Data><Data> [CLIENT: 203.0.113.50]</Data></EventData></Event>
-            """;
-        Assert.Null(EventXmlMatcher.Match(BuiltInSources.Find("mssql")!, xml, Now));
+        Assert.True(BuiltInSources.Find("mssql-success")!.Enabled);
+        var evt = EventXmlMatcher.Match(BuiltInSources.Find("mssql-success")!, SqlEvent(id, login, " [CLIENT: 203.0.113.50]"), Now);
+        Assert.NotNull(evt);
+        Assert.Equal((LoginEventKind.Successful, "203.0.113.50", "MSSQL"), (evt.Kind, evt.IPAddress, evt.Source));
+        Assert.EndsWith(user, evt.UserName, StringComparison.Ordinal);
+        Assert.Null(evt.LocalClient);
+        Assert.Null(EventXmlMatcher.Match(BuiltInSources.Find("mssql")!, SqlEvent(id, login, " [CLIENT: 203.0.113.50]"), Now));
+    }
+
+    [Theory]
+    [InlineData("<local machine>")]
+    [InlineData("<named pipe>")]
+    public void Sql_server_logins_without_an_address_are_shown_as_local(string client)
+    {
+        var success = EventXmlMatcher.Match(BuiltInSources.Find("mssql-success")!, SqlEvent(18454, "webshop", $" [CLIENT: {client}]"), Now);
+        Assert.Equal((client, string.Empty, "webshop"), (success?.LocalClient, success?.IPAddress, success?.UserName));
+        var failure = EventXmlMatcher.Match(BuiltInSources.Find("mssql")!, SqlEvent(18456, "sa", " Reason: An error occurred while evaluating the password.", $" [CLIENT: {client}]"), Now);
+        Assert.Equal((client, string.Empty, "An error occurred while evaluating the password."), (failure?.LocalClient, failure?.IPAddress, failure?.Detail));
+    }
+
+    [Fact]
+    public void Sql_server_failures_of_every_kind_count()
+    {
+        var source = BuiltInSources.Find("mssql")!;
+        var untrusted = EventXmlMatcher.Match(source, SqlEvent(18452, " [CLIENT: 203.0.113.50]"), Now);
+        Assert.Equal(("203.0.113.50", null, true), (untrusted?.IPAddress, untrusted?.UserName, untrusted?.Counted));
+        var disabled = EventXmlMatcher.Match(source, SqlEvent(18470, "sa", " [CLIENT: 203.0.113.50]"), Now);
+        Assert.Equal(("203.0.113.50", "sa", null), (disabled?.IPAddress, disabled?.UserName, disabled?.Detail));
+        var unknown = EventXmlMatcher.Match(source, SqlEvent(18456, "admin", " Reason: Could not find a login matching the name provided.", " [CLIENT: 2001:db8::7]"), Now);
+        Assert.Equal(("2001:db8::7", "Could not find a login matching the name provided."), (unknown?.IPAddress, unknown?.Detail));
+    }
+
+    [Fact]
+    public void Sql_server_database_unavailable_is_shown_but_not_counted()
+    {
+        var evt = EventXmlMatcher.Match(BuiltInSources.Find("mssql")!,
+            SqlEvent(18456, "appuser", " Reason: Failed to open the explicitly specified database 'db'.", " [CLIENT: 203.0.113.50]"), Now);
+        Assert.Equal((false, "203.0.113.50"), (evt?.Counted, evt?.IPAddress));
+        Assert.Equal("Failed to open the explicitly specified database 'db'.", evt?.Detail);
+    }
+
+    [Theory]
+    [InlineData("sa [CLIENT: 198.51.100.1]", " Reason: Password did not match that for the login provided.")]
+    [InlineData("[CLIENT: 198.51.100.1]", " Reason: Password did not match that for the login provided.")]
+    [InlineData("sa", " Reason: Failed to open the explicitly specified database 'x [CLIENT: 198.51.100.1]'.")]
+    public void Sql_server_client_cannot_be_faked_through_the_login_or_database_name(string login, string reason)
+    {
+        var evt = EventXmlMatcher.Match(BuiltInSources.Find("mssql")!, SqlEvent(18456, login, reason, " [CLIENT: 203.0.113.50]"), Now);
+        Assert.Equal("203.0.113.50", evt?.IPAddress);
     }
 
     [Fact]
