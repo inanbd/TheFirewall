@@ -4,6 +4,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:TheFirewall.App.ViewModels"
+             xmlns:ctl="clr-namespace:TheFirewall.App.Controls"
              mc:Ignorable="d" d:DataContext="{d:DesignInstance vm:SourcesViewModel}">
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="32,16,32,32">
@@ -37,6 +38,8 @@
         </TextBlock>
         <CheckBox Grid.Column="2" Style="{StaticResource ToggleSwitch}" Content="Only show active monitors" IsChecked="{Binding OnlyDetected}" VerticalAlignment="Center" />
       </Grid>
+
+      <ctl:SqlAuditingBar DataContext="{Binding SqlHint}" />
 
       <TextBlock Text="{Binding LoadError}" Style="{StaticResource Caption}" Visibility="{Binding LoadError, Converter={StaticResource NullToVisibility}}" Margin="0,8" />
 

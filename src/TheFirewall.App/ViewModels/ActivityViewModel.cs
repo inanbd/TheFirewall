@@ -28,6 +28,7 @@ public sealed partial class ActivityViewModel : PageViewModel
 
     public ActivityViewModel(AppServices services) : base(services)
     {
+        SqlHint = new SqlAuditingHint(services);
         Client.ActivityReceived += OnActivity;
         Client.ActivityUpdated += (_, entry) => ActivityListUpdates.Replace(Items, entry);
         Client.ActivityRemoved += (_, ids) => ActivityListUpdates.Remove(Items, ids);
@@ -40,6 +41,9 @@ public sealed partial class ActivityViewModel : PageViewModel
     public override string Glyph => "";
 
     public ObservableCollection<ActivityEntry> Items { get; } = [];
+
+    /// <summary>Says when SQL Server doesn't log every login.</summary>
+    public SqlAuditingHint SqlHint { get; }
 
     public IReadOnlyList<KeyValuePair<ActivityFilter, string>> Filters { get; } =
     [
@@ -86,6 +90,8 @@ public sealed partial class ActivityViewModel : PageViewModel
         {
             Items.Add(item);
         }
+
+        await SqlHint.RefreshAsync();
     }
 
     [RelayCommand]

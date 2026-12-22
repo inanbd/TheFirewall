@@ -93,6 +93,7 @@ public sealed partial class SettingsViewModel : PageViewModel
     // ---- App
     [ObservableProperty] public partial string Theme { get; set; } = "System";
     [ObservableProperty] public partial bool TrayAtSignIn { get; set; }
+    [ObservableProperty] public partial bool StartsWithWindows { get; set; }
     [ObservableProperty] public partial bool TrayTaskRegistered { get; set; }
     [ObservableProperty] public partial string ServiceStateText { get; set; } = string.Empty;
     [ObservableProperty] public partial ServiceInstallState ServiceState { get; set; }
@@ -173,10 +174,12 @@ public sealed partial class SettingsViewModel : PageViewModel
         }
 
         var state = Client.IsDemo ? ServiceInstallState.Running : WindowsServiceControl.GetState();
+        var startsWithWindows = Client.IsDemo || WindowsServiceControl.StartsWithWindows == true;
         Application.Current.Dispatcher.Invoke(() =>
         {
             TrayTaskRegistered = task is not null;
-            TrayAtSignIn = task == true;
+            TrayAtSignIn = Client.IsDemo || task == true;
+            StartsWithWindows = startsWithWindows;
             ServiceState = state;
             ServiceStateText = state switch
             {
@@ -416,17 +419,56 @@ public sealed partial class SettingsViewModel : PageViewModel
 
         var ok = await Task.Run(() =>
         {
-            string output;
-            if (TrayStartupTask.GetEnabled() is null)
+            try
             {
-                return wanted ? TrayStartupTask.Register(Environment.ProcessPath ?? "TheFirewall.exe", out output) : true;
+                StartupPreferences.SetTrayTaskWanted(wanted);
+                return TrayStartupTask.GetEnabled() is null
+                    ? !wanted || TrayStartupTask.Register(Environment.ProcessPath ?? "TheFirewall.exe", out _)
+                    : TrayStartupTask.SetEnabled(wanted, out _);
             }
-
-            return TrayStartupTask.SetEnabled(wanted, out output);
+            catch (Exception ex)
+            {
+                AppLog.Error(ex);
+                return false;
+            }
         });
         if (!ok)
         {
-            UiDialogs.Error("Start at sign-in", "The sign-in task could not be changed.");
+            UiDialogs.Error("Tray icon", "The sign-in task that shows the tray icon could not be changed.");
+        }
+
+        await Task.Run(UpdateMachineState);
+    }
+
+    /// <summary>Whether the protection service starts when Windows starts.</summary>
+    [RelayCommand]
+    private async Task ToggleStartsWithWindowsAsync()
+    {
+        var wanted = StartsWithWindows;
+        if (Client.IsDemo)
+        {
+            return;
+        }
+
+        if (WindowsServiceControl.StartsWithWindows is null)
+        {
+            StartsWithWindows = !wanted;
+            UiDialogs.Info("Start with Windows", "The service is not installed yet. Choose Install below; it then starts with Windows.");
+            return;
+        }
+
+        if (!wanted && !UiDialogs.Confirm("Don't start with Windows?",
+                "After Windows restarts, nobody watches for failed logins and nobody new is banned until you open TheFirewall or start the service yourself.\n\n" +
+                "Addresses that are banned now, and ports closed on the Ports page, stay blocked. The service keeps running until Windows restarts.\n\nTurn it off?", destructive: true))
+        {
+            StartsWithWindows = true;
+            return;
+        }
+
+        var result = await WindowsServiceControl.RunVerbAsync("autostart", wanted ? "on" : "off");
+        if (!result.Succeeded && !result.Cancelled)
+        {
+            UiDialogs.Error("Start with Windows", result.Error ?? "The setting could not be changed.");
         }
 
         await Task.Run(UpdateMachineState);

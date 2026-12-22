@@ -15,7 +15,7 @@ namespace TheFirewall.Service;
 [SupportedOSPlatform("windows")]
 internal static class ServiceCli
 {
-    public static readonly string[] Verbs = ["install", "uninstall", "start", "stop", "status", "check", "activity", "ports", "export-settings", "import-settings", "call", "configure", "remove-rules", "register-tray", "unregister-tray", "cleanup", "help", "--help", "-h", "/?"];
+    public static readonly string[] Verbs = ["install", "uninstall", "start", "stop", "status", "check", "activity", "ports", "export-settings", "import-settings", "call", "configure", "autostart", "remove-rules", "register-tray", "unregister-tray", "cleanup", "help", "--help", "-h", "/?"];
 
     /// <summary>
     /// Service permissions: the Windows defaults plus "start" for interactive users, so the app can start a stopped
@@ -47,6 +47,8 @@ internal static class ServiceCli
                 "uninstall" => Uninstall(keepRules: args.Contains("--keep-rules", StringComparer.OrdinalIgnoreCase)),
                 "start" => Start(),
                 "configure" => Configure(),
+                "autostart" when args.Length == 2 && args[1].ToLowerInvariant() is "on" or "off" => SetAutostart(args[1].Equals("on", StringComparison.OrdinalIgnoreCase)),
+                "autostart" => Usage("Usage: TheFirewall.Service.exe autostart on | off"),
                 "stop" => Stop(),
                 "status" => Status(),
                 "check" => Check(),
@@ -81,7 +83,8 @@ internal static class ServiceCli
               (no command)       Run as the Windows service. Started by hand, it installs or starts the service.
               --console          Run in the foreground for troubleshooting (as administrator).
               install            Install (or repair) and start the Windows service.
-              configure          Re-apply automatic start, restart-on-failure and start permissions.
+              configure          Re-apply the start type, restart-on-failure and start permissions.
+              autostart on|off   Start the service when Windows starts (the default), or only by hand.
               uninstall          Stop and remove the service and delete TheFirewall's firewall rules.
                                  Add --keep-rules to leave the firewall rules in place.
               start | stop       Start or stop the service.
@@ -380,7 +383,7 @@ internal static class ServiceCli
         var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "TheFirewall.Service.exe");
         if (!ServiceExists())
         {
-            Sc($"create {ServiceConstants.ServiceName} binPath= \"\\\"{exe}\\\"\" start= auto DisplayName= \"{ServiceConstants.DisplayName}\"");
+            Sc($"create {ServiceConstants.ServiceName} binPath= \"\\\"{exe}\\\"\" start= {StartType} DisplayName= \"{ServiceConstants.DisplayName}\"");
             Console.WriteLine("Service installed.");
         }
         else
@@ -402,15 +405,33 @@ internal static class ServiceCli
         return Start();
     }
 
-    /// <summary>Automatic start, restart on failure, description and start permission for signed-in users.</summary>
+    /// <summary>"auto" unless the user chose to start the service by hand.</summary>
+    private static string StartType => StartupPreferences.ServiceStartsWithWindows ? "auto" : "demand";
+
+    /// <summary>Turns starting with Windows on or off. The choice survives updates and repairs.</summary>
+    private static int SetAutostart(bool on)
+    {
+        if (!ServiceExists())
+        {
+            Console.Error.WriteLine("The service is not installed.");
+            return 2;
+        }
+
+        StartupPreferences.SetServiceStartsWithWindows(on);
+        Sc($"config {ServiceConstants.ServiceName} start= {StartType}");
+        Console.WriteLine(on ? "The service starts when Windows starts." : "The service no longer starts when Windows starts. Start it from TheFirewall or with the start command.");
+        return 0;
+    }
+
+    /// <summary>Start type, restart on failure, description and start permission for signed-in users.</summary>
     private static int Configure()
     {
-        Sc($"config {ServiceConstants.ServiceName} start= auto");
+        Sc($"config {ServiceConstants.ServiceName} start= {StartType}");
         Sc($"description {ServiceConstants.ServiceName} \"{ServiceConstants.Description}\"");
         Sc($"failure {ServiceConstants.ServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000");
         TrySc($"failureflag {ServiceConstants.ServiceName} 1");
         TrySc($"sdset {ServiceConstants.ServiceName} {ServiceSddl}");
-        Console.WriteLine("Service configured: starts automatically and restarts after failures.");
+        Console.WriteLine($"Service configured: {(StartupPreferences.ServiceStartsWithWindows ? "starts with Windows" : "starts by hand")} and restarts after failures.");
         return 0;
     }
 
@@ -448,6 +469,13 @@ internal static class ServiceCli
             Console.WriteLine("The service is not installed.");
         }
 
+        // The service creates this task, so it goes with it: a tray icon without a service has nothing to show.
+        if (TrayStartupTask.Find() is not null)
+        {
+            TrayStartupTask.Unregister(out _);
+        }
+
+        StartupPreferences.Clear();
         return keepRules ? 0 : RemoveRules();
     }
 
@@ -524,6 +552,7 @@ internal static class ServiceCli
             return 1;
         }
 
+        StartupPreferences.SetTrayTaskWanted(true);
         Console.WriteLine("Tray sign-in task registered.");
         return 0;
     }
@@ -531,6 +560,7 @@ internal static class ServiceCli
     private static int UnregisterTray()
     {
         TrayStartupTask.Unregister(out var output);
+        StartupPreferences.SetTrayTaskWanted(false);
         Console.WriteLine(output);
         return 0;
     }
@@ -547,6 +577,7 @@ internal static class ServiceCli
         }
 
         UnregisterTray();
+        StartupPreferences.Clear();
         return 0;
     }
 

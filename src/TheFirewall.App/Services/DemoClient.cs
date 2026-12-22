@@ -305,7 +305,10 @@ public sealed class DemoClient : IFirewallClient
 
         AddActivityInternal(new ActivityEntry { TimeUtc = now.AddMinutes(-42), Type = ActivityType.SuccessfulLogin, IPAddress = "203.0.113.24", Country = "US", Source = "RDP", UserName = "alice", Message = "Successful sign-in" }, false);
         AddActivityInternal(new ActivityEntry { TimeUtc = now.AddHours(-3), Type = ActivityType.SuccessfulLogin, IPAddress = "203.0.113.31", Country = "US", Source = "SSH", UserName = "deploy", Message = "Successful sign-in" }, false);
-        AddActivityInternal(new ActivityEntry { TimeUtc = now.AddHours(-5), Type = ActivityType.Ignored, IPAddress = "192.168.1.40", Source = "RDP", UserName = "bob", Message = "Failed login from a local network address (not counted)." }, false);
+        AddActivityInternal(new ActivityEntry { TimeUtc = now.AddHours(-5), Type = ActivityType.Ignored, IPAddress = "192.168.1.40", Source = "RDP", UserName = "bob", Message = "Failed login from a local network address (not counted)" }, false);
+        AddActivityInternal(new ActivityEntry { TimeUtc = now.AddMinutes(-1), Type = ActivityType.SuccessfulLogin, IPAddress = "203.0.113.90", Country = "US", Source = "MSSQL", UserName = "webshop", Message = "Successful sign-in" }, false);
+        AddActivityInternal(new ActivityEntry { TimeUtc = now.AddMinutes(-2), Type = ActivityType.SuccessfulLogin, Source = "MSSQL", UserName = "reports", Message = "Successful sign-in from this computer" }, false);
+        AddActivityInternal(new ActivityEntry { TimeUtc = now.AddMinutes(-3), Type = ActivityType.FailedLogin, IPAddress = "45.227.254.18", Country = "PA", Source = "MSSQL", UserName = "sa", Message = "Failed login 3/5: Password did not match that for the login provided." }, false);
         activity.Sort((a, b) => b.TimeUtc.CompareTo(a.TimeUtc));
     }
 
@@ -914,6 +917,23 @@ public sealed class DemoClient : IFirewallClient
     {
         WindowsFirewall.DeleteBackup(fileName);
         return Task.CompletedTask;
+    }
+
+    private readonly TheFirewall.Core.Monitoring.SqlServerInstance sqlServer = new()
+    {
+        Name = "SQLEXPRESS",
+        StartedUtc = DateTimeOffset.UtcNow.AddDays(-9),
+        State = TheFirewall.Core.Monitoring.SqlAuditingState.NoSuccesses,
+    };
+
+    public Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> GetSqlServersAsync() =>
+        Task.FromResult<List<TheFirewall.Core.Monitoring.SqlServerInstance>>([sqlServer]);
+
+    public Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> ChangeSqlAuditingAsync(string instance, bool restart)
+    {
+        sqlServer.AuditLevel = TheFirewall.Core.Monitoring.SqlServerInstance.AuditEverything;
+        sqlServer.State = restart ? TheFirewall.Core.Monitoring.SqlAuditingState.Fine : TheFirewall.Core.Monitoring.SqlAuditingState.RestartNeeded;
+        return GetSqlServersAsync();
     }
 
     public Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync()

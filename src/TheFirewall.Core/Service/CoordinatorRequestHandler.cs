@@ -2,6 +2,7 @@ using System.Text.Json;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Data;
 using TheFirewall.Core.Ipc;
+using TheFirewall.Core.Monitoring;
 using TheFirewall.Core.WindowsFirewall;
 
 namespace TheFirewall.Core.Service;
@@ -64,6 +65,12 @@ public sealed class CoordinatorRequestHandler(FirewallCoordinator coordinator) :
 
             case IpcCommands.SecurityFix:
                 return await coordinator.FixSecurityAsync(Require<Security.SecurityFixRequest>(payload), cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.SqlServers:
+                return await Task.Run(coordinator.GetSqlServers, cancellationToken).ConfigureAwait(false);
+
+            case IpcCommands.SqlAuditing:
+                return await coordinator.ChangeSqlAuditingAsync(Require<SqlAuditingRequest>(payload), cancellationToken).ConfigureAwait(false);
 
             case IpcCommands.AccessStatus:
                 return coordinator.GetAccessStatus();

@@ -43,6 +43,7 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
                 loggerFactory, http, ServiceConstants.Version);
             coordinator.PortInspector = new WindowsPortInspector(backend, new RuleEnforcement(loggerFactory.CreateLogger<RuleEnforcement>()));
             coordinator.SecurityInspector = new SecurityInspector(loggerFactory.CreateLogger<SecurityInspector>());
+            coordinator.SqlServers = new SqlServerInspector(loggerFactory.CreateLogger<SqlServerInspector>());
             var coordinatorRef = coordinator;
             coordinator.WindowsFirewall = new WindowsFirewallManager(backend, paths,
                 () => Core.Firewall.FirewallPlanner.SanitizePrefix(coordinatorRef.Settings.General.FirewallRulePrefix),
@@ -85,6 +86,11 @@ internal sealed class FirewallWorker(ILoggerFactory loggerFactory, IHostApplicat
             coordinator.ActivityChanged += entry => serverRef.Broadcast(IpcCommands.EventActivityUpdated, entry);
             coordinator.ActivityDeleted += ids => serverRef.Broadcast(IpcCommands.EventActivityRemoved, new ActivityRemovedEvent { Ids = [.. ids] });
             server.Start();
+
+            if (WindowsServiceHelpers.IsWindowsService())
+            {
+                _ = Task.Run(() => TrayLauncher.RunAsync(loggerFactory.CreateLogger(typeof(TrayLauncher).FullName!), stoppingToken), CancellationToken.None);
+            }
 
             await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false);
         }

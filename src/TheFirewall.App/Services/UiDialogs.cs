@@ -13,15 +13,20 @@ public static class UiDialogs
 
     public static void Error(string title, string message) => Show(title, message, MessageBoxButton.OK, MessageBoxImage.Warning);
 
-    public static bool Confirm(string title, string message, bool destructive = false) =>
-        Show(title, message, MessageBoxButton.YesNo, destructive ? MessageBoxImage.Warning : MessageBoxImage.Question) == MessageBoxResult.Yes;
+    /// <param name="title">Title of the message box.</param>
+    /// <param name="message">The question.</param>
+    /// <param name="destructive">Shows a warning icon.</param>
+    /// <param name="defaultNo">Makes Enter answer No, for steps that interrupt other people.</param>
+    public static bool Confirm(string title, string message, bool destructive = false, bool defaultNo = false) =>
+        Show(title, message, MessageBoxButton.YesNo, destructive ? MessageBoxImage.Warning : MessageBoxImage.Question,
+            defaultNo ? MessageBoxResult.No : MessageBoxResult.None) == MessageBoxResult.Yes;
 
-    private static MessageBoxResult Show(string title, string message, MessageBoxButton buttons, MessageBoxImage image)
+    private static MessageBoxResult Show(string title, string message, MessageBoxButton buttons, MessageBoxImage image, MessageBoxResult defaultResult = MessageBoxResult.None)
     {
         var owner = Owner;
         return owner is { IsVisible: true }
-            ? MessageBox.Show(owner, message, title, buttons, image)
-            : MessageBox.Show(message, title, buttons, image);
+            ? MessageBox.Show(owner, message, title, buttons, image, defaultResult)
+            : MessageBox.Show(message, title, buttons, image, defaultResult);
     }
 
     /// <summary>Shows a friendly message for an exception from a service call.</summary>

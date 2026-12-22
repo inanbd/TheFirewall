@@ -93,6 +93,8 @@ public static class IpcCommands
     public const string AccessRevoke = "access.grant.revoke";
     public const string SecurityCheck = "security.check";
     public const string SecurityFix = "security.fix";
+    public const string SqlServers = "sql.list";
+    public const string SqlAuditing = "sql.auditing";
     public const string IpGroupHosts = "ipgroups.hosts";
     public const string IpGroupExpand = "ipgroups.expand";
     public const string WfStatus = "wf.status";
@@ -124,7 +126,7 @@ public static class IpcCommands
     public static readonly IReadOnlySet<string> AdminCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         Ban, Unban, ClearBans, ImportBans, SaveSettings, SetProtection, UpdateGeo, RefreshFeeds, SyncFirewall,
-        AccessAddUser, AccessResetUser, AccessRevoke, AccessCertificates, SecurityFix,
+        AccessAddUser, AccessResetUser, AccessRevoke, AccessCertificates, SecurityFix, SqlAuditing,
         WfSetProfiles, WfSaveRule, WfEnableRules, WfDeleteRules, WfSetGroup, WfCreateBackup, WfRestoreBackup, WfDeleteBackup,
     };
 }

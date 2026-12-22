@@ -272,6 +272,11 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             status.Warnings.Add("Some ports allow only certain countries, but the country database has not been downloaded yet, so those ports are open to everyone for now.");
         }
 
+        foreach (var sql in sqlServers.Where(i => i.State == SqlAuditingState.NoFailures))
+        {
+            status.Warnings.Add($"SQL Server ({sql.Name}) doesn't write failed logins to the Windows log, so attacks on it can't be seen or stopped. Turn it on from Live activity.");
+        }
+
         if (firewallError is not null)
         {
             status.Warnings.Add("Some firewall rules could not be written: " + firewallError);
@@ -796,6 +801,63 @@ public sealed class FirewallCoordinator : IAsyncDisposable
     }
 
     // ------------------------------------------------------------------ Security checklist
+
+    /// <summary>Finds SQL Server instances and changes their login auditing (set by the Windows service).</summary>
+    public ISqlServerInspector? SqlServers { get; set; }
+
+    /// <summary>The instances as last read; the dashboard warns about those that don't log failed logins.</summary>
+    private volatile IReadOnlyList<SqlServerInstance> sqlServers = [];
+
+    /// <summary>SQL Server instances on this computer, and whether all of their logins reach the Windows log.</summary>
+    public List<SqlServerInstance> GetSqlServers()
+    {
+        var instances = SqlServers?.GetInstances().ToList() ?? [];
+        var sources = SourceCatalog.GetEffective(settings);
+        bool watching = sources.Any(s => s is { Id: BuiltInSources.SqlServerFailedId, Enabled: true });
+        bool wantSuccesses = sources.Any(s => s is { Id: BuiltInSources.SqlServerSuccessId, Enabled: true });
+        foreach (var instance in instances)
+        {
+            instance.State = watching || wantSuccesses
+                ? instance.Evaluate(wantSuccesses, DateTimeOffset.TryParse(Database.GetMeta(SqlAuditingKey(instance.Name)), CultureInfo.InvariantCulture, out var changed) ? changed : null)
+                : SqlAuditingState.Fine;
+        }
+
+        sqlServers = instances;
+        return instances;
+    }
+
+    /// <summary>Makes an instance log every login (from its next restart on), or restarts it so that this applies now.</summary>
+    public async Task<List<SqlServerInstance>> ChangeSqlAuditingAsync(SqlAuditingRequest request, CancellationToken cancellationToken)
+    {
+        var inspector = SqlServers ?? throw new IpcException("SQL Server settings can't be changed on this system.");
+        try
+        {
+            if (request.Restart)
+            {
+                await Task.Run(() => inspector.Restart(request.Instance), cancellationToken).ConfigureAwait(false);
+                engine?.Log(ActivityType.Info, $"SQL Server ({request.Instance}) was restarted to start logging every login.");
+            }
+            else
+            {
+                inspector.SetAuditLevel(request.Instance, SqlServerInstance.AuditEverything);
+                Database.SetMeta(SqlAuditingKey(request.Instance), time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+                engine?.Log(ActivityType.Info, $"SQL Server ({request.Instance}) was set to log every login. This applies from its next restart on.");
+            }
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or IpcException))
+        {
+            logger.LogWarning(ex, "Unable to change login auditing of SQL Server instance {Instance}", request.Instance);
+            throw new IpcException(request.Restart
+                ? $"SQL Server ({request.Instance}) could not be restarted: {ex.Message} Check that it is running in the Windows Services app."
+                : $"SQL Server ({request.Instance}) could not be changed: {ex.Message}");
+        }
+
+        var instances = GetSqlServers();
+        StatusChanged?.Invoke(GetStatus());
+        return instances;
+    }
+
+    private static string SqlAuditingKey(string instance) => "sql_auditing_changed:" + instance.ToUpperInvariant();
 
     /// <summary>Reads and changes Windows security settings (set by the Windows service).</summary>
     public Security.ISecurityInspector? SecurityInspector { get; set; }
@@ -1451,6 +1513,15 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Maintenance failed");
+            }
+
+            try
+            {
+                GetSqlServers();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Unable to look for SQL Server instances");
             }
 
             try

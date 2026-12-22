@@ -42,11 +42,12 @@ public sealed class TrayIcon : IDisposable
     private string? balloonTarget;
     private bool wasConnected;
     private readonly Action exitAndStop;
+    private readonly DispatcherTimer visibilityTimer;
 
     /// <summary>Set while the user stops the service on purpose, so no "service stopped" warning pops up.</summary>
     public bool StoppingOnPurpose { get; set; }
 
-    public TrayIcon(IFirewallClient client, SettingsSession settingsSession, Action<string?> openWindow, Action exit, Action exitAndStop)
+    public TrayIcon(IFirewallClient client, SettingsSession settingsSession, AppPreferences preferences, Action<string?> openWindow, Action exit, Action exitAndStop)
     {
         this.client = client;
         this.settingsSession = settingsSession;
@@ -59,6 +60,7 @@ public sealed class TrayIcon : IDisposable
         icons[TrayState.Paused] = LoadIcon("TrayPaused.ico");
         icons[TrayState.Alert] = LoadIcon("TrayAlert.ico");
 
+        TrayVisibility.AllowTaskbarMessages();
         notifyIcon = new WinForms.NotifyIcon { Text = "TheFirewall", Icon = icons[TrayState.Offline], Visible = true };
         notifyIcon.MouseUp += OnMouseUp;
         notifyIcon.MouseDoubleClick += (_, e) =>
@@ -73,11 +75,51 @@ public sealed class TrayIcon : IDisposable
         notifyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         notifyTimer.Tick += (_, _) => FlushNotifications();
 
+        // Quickly at first, while Windows is still signing in; later only to notice a lost icon.
+        bool pinned = false;
+        visibilityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        visibilityTimer.Tick += (_, _) =>
+        {
+            KeepVisible();
+            pinned = pinned || client.IsDemo || TrayVisibility.TryPin(preferences);
+            if (visibilityTimer.Interval < TimeSpan.FromSeconds(30))
+            {
+                visibilityTimer.Interval += TimeSpan.FromSeconds(3);
+            }
+        };
+        visibilityTimer.Start();
+
         client.ConnectionChanged += (_, _) => OnConnectionChanged();
         client.StatusReceived += (_, _) => UpdateState();
         client.ActivityReceived += (_, entry) => OnActivity(entry);
         settingsSession.Changed += (_, _) => notifications = settingsSession.Current?.Notifications ?? new NotificationSettings();
         UpdateState();
+    }
+
+    private const int MaxRestoreAttempts = 5;
+    private bool? wasShown;
+    private int restoreAttempts;
+
+    /// <summary>
+    /// Adds the icon again when the taskbar doesn't have it. Gives up after a few attempts in a row (without a taskbar, for
+    /// example on Server Core, there is nothing to add it to); the taskbar also asks for its icons when it starts.
+    /// </summary>
+    private void KeepVisible()
+    {
+        var shown = TrayVisibility.IsShown(notifyIcon);
+        restoreAttempts = shown == false ? restoreAttempts + 1 : 0;
+        if (shown == false && restoreAttempts <= MaxRestoreAttempts)
+        {
+            notifyIcon.Visible = false;
+            notifyIcon.Visible = true;
+            shown = TrayVisibility.IsShown(notifyIcon);
+        }
+
+        if (shown != wasShown)
+        {
+            wasShown = shown;
+            AppLog.Write(shown switch { true => "The tray icon is shown.", false => "The taskbar doesn't show the tray icon yet.", _ => "The state of the tray icon is unknown." });
+        }
     }
 
     private static System.Drawing.Icon LoadIcon(string name)
@@ -157,7 +199,8 @@ public sealed class TrayIcon : IDisposable
             case ActivityType.Unbanned when notifications.NotifyOnUnban:
                 ShowBalloon("Address unbanned", $"{entry.IPAddress} ({Countries.GetName(entry.Country)})\n{entry.Message}", WinForms.ToolTipIcon.Info, "bans");
                 break;
-            case ActivityType.SuccessfulLogin when notifications.NotifyOnSuccessfulLogin:
+            // SQL Server sign-ins are mostly programs connecting all day long; they are in Live activity.
+            case ActivityType.SuccessfulLogin when notifications.NotifyOnSuccessfulLogin && entry.IPAddress is not null && entry.Source != BuiltInSources.SqlServerSource:
                 ShowBalloon("New sign-in", $"{entry.UserName ?? "Someone"} signed in from {entry.IPAddress} ({Countries.GetName(entry.Country)}) via {entry.Source}.",
                     WinForms.ToolTipIcon.Info, "activity");
                 break;
@@ -369,6 +412,7 @@ public sealed class TrayIcon : IDisposable
     public void Dispose()
     {
         notifyTimer.Stop();
+        visibilityTimer.Stop();
         notifyIcon.Visible = false;
         notifyIcon.Dispose();
         foreach (var icon in icons.Values)

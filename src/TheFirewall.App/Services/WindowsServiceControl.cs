@@ -31,6 +31,22 @@ public static class WindowsServiceControl
 
     public static string ServiceExePath => Path.Combine(AppContext.BaseDirectory, "TheFirewall.Service.exe");
 
+    /// <summary>Whether Windows starts the service by itself; null when it is not installed.</summary>
+    public static bool? StartsWithWindows
+    {
+        get
+        {
+            try
+            {
+                return Core.Platform.StartupPreferences.GetServiceStartsAutomatically(ServiceName);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
     public static ServiceInstallState GetState()
     {
         try
@@ -114,10 +130,10 @@ public static class WindowsServiceControl
     }
 
     /// <summary>
-    /// Runs "TheFirewall.Service.exe &lt;verb&gt;" as administrator (with a UAC prompt unless the app is elevated already)
+    /// Runs "TheFirewall.Service.exe &lt;verb&gt; [argument]" as administrator (with a UAC prompt unless the app is elevated already)
     /// and waits for it.
     /// </summary>
-    public static async Task<ServiceCommandResult> RunVerbAsync(string verb)
+    public static async Task<ServiceCommandResult> RunVerbAsync(string verb, string? argument = null)
     {
         if (!File.Exists(ServiceExePath))
         {
@@ -126,7 +142,7 @@ public static class WindowsServiceControl
 
         try
         {
-            return Elevation.IsElevated ? await RunDirectAsync(verb) : await RunWithPromptAsync(verb);
+            return Elevation.IsElevated ? await RunDirectAsync(verb, argument) : await RunWithPromptAsync(verb, argument);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
@@ -144,7 +160,7 @@ public static class WindowsServiceControl
     /// window, cannot show that prompt; it then refuses to run the tool and the install silently did nothing.
     /// Running it directly also lets us show the tool's own error message.
     /// </summary>
-    private static async Task<ServiceCommandResult> RunDirectAsync(string verb)
+    private static async Task<ServiceCommandResult> RunDirectAsync(string verb, string? argument)
     {
         var info = new ProcessStartInfo(ServiceExePath)
         {
@@ -155,6 +171,10 @@ public static class WindowsServiceControl
             WorkingDirectory = AppContext.BaseDirectory,
         };
         info.ArgumentList.Add(verb);
+        if (argument is not null)
+        {
+            info.ArgumentList.Add(argument);
+        }
 
         using var process = Process.Start(info) ?? throw new InvalidOperationException("The process did not start.");
         var output = process.StandardOutput.ReadToEndAsync();
@@ -188,9 +208,9 @@ public static class WindowsServiceControl
     }
 
     /// <summary>The app is not elevated: ask for administrator permission (UAC) through the shell.</summary>
-    private static async Task<ServiceCommandResult> RunWithPromptAsync(string verb)
+    private static async Task<ServiceCommandResult> RunWithPromptAsync(string verb, string? argument)
     {
-        using var process = Process.Start(new ProcessStartInfo(ServiceExePath, verb)
+        using var process = Process.Start(new ProcessStartInfo(ServiceExePath, argument is null ? verb : $"{verb} {argument}")
         {
             UseShellExecute = true,
             Verb = "runas",

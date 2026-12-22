@@ -25,13 +25,15 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
   Windows logon / RDP (4625, 4768, 6273, 4653, RdpCoreTS), OpenSSH, Microsoft SQL Server, MySQL / MariaDB,
   PostgreSQL, phpMyAdmin, Exchange (event log and protocol logs), SmarterMail, MailEnable, hMailServer,
   RD Web Access, IIS FTP, Apache / Tomcat, VNC, RRAS / VPN, VisualSVN – and successful sign-ins for the activity feed.
+  SQL Server only logs failed logins unless told otherwise; TheFirewall notices that and can turn on the rest.
 - **Custom login monitors** – watch any event log (XPath + regex) or text log file (glob paths + regex), with a
   built-in tester. Your own apps can simply write `thefirewall failed login, ip address: 1.2.3.4, source: MyApp, user: bob`
   to a log file or the Application event log (IPBan's format works too).
 - **Ports** – open or close a port with one click, let only certain addresses or countries reach it (for example
   Remote Desktop only from your office), open it only during set hours or for a while ("open RDP for 2 hours"), and
-  see every port programs listen on and whether other computers can reach it. Your whitelist and local network can
-  always connect, so closing a port never locks them out.
+  see every port programs listen on, who can reach it and from which addresses, sorted or filtered by who can reach it.
+  Each one says what it is for, whether it is safe to close and what stops working if you do. Your whitelist and local
+  network can always connect, so closing a port never locks them out.
 - **Temporary access ("open RDP for me now")** – keep Remote Desktop and other ports closed, and let the people you
   add open them for the address they are on, for a while. They sign in on a small HTTPS page with their name and a
   code from an authenticator app on their phone (Microsoft Authenticator, Google Authenticator, 1Password…), pick the
@@ -60,7 +62,8 @@ easy-to-use control panel and a tray icon that shows at a glance whether you are
 - **User name rules** – instant-ban names such as `admin`/`root`, more forgiving limits for your real user names.
 - **Live activity feed and dashboard** – charts, top attacking countries, user names tried, targeted services.
 - **Tray icon** – green (protected), amber (paused), red (needs attention), grey (service not running), with
-  notifications when addresses are banned and quick pause/resume. **Exit and stop protection** stops the service and
+  notifications when addresses are banned and quick pause/resume. It appears by itself whenever protection is running
+  and an administrator is signed in. **Exit and stop protection** stops the service and
   closes the app, so nothing of TheFirewall keeps running until you open it again or restart Windows.
 - **Updates when you want them** – Settings → Check for updates shows the new version and what's new; Update now
   downloads it from GitHub, checks its SHA-256 checksum, installs it (MSI or portable) and opens TheFirewall again.
@@ -100,7 +103,8 @@ TheFirewall.exe --demo
 
 1. Download `TheFirewall-<version>-x64.msi` from the [releases](../../releases) or the latest
    [build artifacts](../../actions/workflows/build.yml).
-2. Run it. The installer adds the **TheFirewall** Windows service (starts automatically), a Start menu shortcut and the tray icon.
+2. Run it. The installer adds the **TheFirewall** Windows service, a Start menu shortcut and the tray icon. The service
+   starts with Windows, unless you turn that off in **Settings → This computer**.
 3. Open TheFirewall from the Start menu or the shield in the notification area. The app always runs as administrator
    (Windows asks for permission when you open it; the tray icon started at sign-in needs no prompt).
 
@@ -119,7 +123,7 @@ You can do the same from a script or an elevated prompt:
 ```powershell
 .\TheFirewall.exe --ensure-service        # install/start the service and exit (exit code 0 = running)
 .\TheFirewall.Service.exe install         # or install it directly
-.\TheFirewall.Service.exe register-tray   # optional: tray icon at sign-in for every user
+.\TheFirewall.Service.exe autostart off   # don't start the service with Windows ("on" is the default)
 ```
 
 If the service ever crashes, Windows restarts it automatically. Double-clicking `TheFirewall.Service.exe` also installs

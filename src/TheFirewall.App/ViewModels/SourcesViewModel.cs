@@ -61,6 +61,9 @@ public sealed partial class SourcesViewModel(AppServices services) : PageViewMod
 
     public ObservableCollection<SourceGroup> Groups { get; } = [];
 
+    /// <summary>Says when SQL Server doesn't log every login.</summary>
+    public SqlAuditingHint SqlHint { get; } = new(services);
+
     [ObservableProperty]
     public partial string? Search { get; set; }
 
@@ -79,6 +82,7 @@ public sealed partial class SourcesViewModel(AppServices services) : PageViewMod
         all = await Client.GetSourcesAsync();
         ActiveCount = all.Count(s => s.Status.State == SourceState.Active);
         Rebuild();
+        await SqlHint.RefreshAsync();
     }
 
     private void Rebuild()

@@ -80,7 +80,12 @@ public partial class App : Application
             singleInstance = new SingleInstance();
             if (!singleInstance.TryAcquire(takeover: args.Contains("--takeover")))
             {
-                SingleInstance.Send(SingleInstance.CommandShow);
+                // The service and the sign-in task only want the icon to be there, and it is.
+                if (!args.Contains("--tray") || args.Contains("--show"))
+                {
+                    SingleInstance.Send(SingleInstance.CommandShow, waitFor: TimeSpan.FromSeconds(5));
+                }
+
                 singleInstance = null;
                 Shutdown(0);
                 return;
@@ -104,7 +109,7 @@ public partial class App : Application
             return;
         }
 
-        tray = new TrayIcon(client, settingsSession, page => ShowMainWindow(page), ExitApplication, () => _ = ExitAndStopProtectionAsync());
+        tray = new TrayIcon(client, settingsSession, preferences, page => ShowMainWindow(page), ExitApplication, () => _ = ExitAndStopProtectionAsync());
 
         if (!args.Contains("--tray") || args.Contains("--show"))
         {
@@ -113,7 +118,7 @@ public partial class App : Application
 
         if (!IsDemo)
         {
-            _ = EnsureServiceAtStartupAsync();
+            _ = EnsureServiceAtStartupAsync(onlyTray: args.Contains("--tray") && !args.Contains("--show"));
             ShowUpdateResult();
         }
     }
@@ -188,9 +193,17 @@ public partial class App : Application
         }
     }
 
-    /// <summary>The app always makes sure the protection service is installed and running.</summary>
-    private async Task EnsureServiceAtStartupAsync()
+    /// <summary>
+    /// The app always makes sure the protection service is installed and running, except when it was only started for the
+    /// tray icon and the user doesn't want the service to start with Windows, or has removed it.
+    /// </summary>
+    private async Task EnsureServiceAtStartupAsync(bool onlyTray)
     {
+        if (onlyTray && WindowsServiceControl.StartsWithWindows != true)
+        {
+            return;
+        }
+
         EnsureServiceResult result;
         try
         {
@@ -270,6 +283,11 @@ public partial class App : Application
         else
         {
             ShowMainWindow(null);
+            if (!IsDemo)
+            {
+                // After an update the service may have started this copy before the update script did.
+                ShowUpdateResult();
+            }
         }
     }
 
@@ -342,7 +360,9 @@ public partial class App : Application
                        "you can't open it again until the service runs.\n";
         }
 
-        message += "\nProtection starts again when you open TheFirewall or restart Windows. Stop protection and exit?";
+        message += WindowsServiceControl.StartsWithWindows == false
+            ? "\nProtection starts again when you open TheFirewall. Stop protection and exit?"
+            : "\nProtection starts again when you open TheFirewall or restart Windows. Stop protection and exit?";
         if (!UiDialogs.Confirm("Exit and stop protection", message, destructive: true))
         {
             return;

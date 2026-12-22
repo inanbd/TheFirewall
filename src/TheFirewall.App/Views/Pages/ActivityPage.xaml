@@ -4,6 +4,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:TheFirewall.App.ViewModels"
+             xmlns:ctl="clr-namespace:TheFirewall.App.Controls"
              mc:Ignorable="d" d:DataContext="{d:DesignInstance vm:ActivityViewModel}">
   <Grid Margin="32,16,32,16">
     <Grid.RowDefinitions>
@@ -17,6 +18,7 @@
       <TextBlock Text="Live activity" Style="{StaticResource PageTitle}" />
       <TextBlock Text="Every failed and successful sign-in TheFirewall detects, and every ban, as it happens. Double-click a row for details."
                  Style="{StaticResource PageSubtitle}" />
+      <ctl:SqlAuditingBar DataContext="{Binding SqlHint}" />
     </StackPanel>
 
     <!-- Toolbar -->

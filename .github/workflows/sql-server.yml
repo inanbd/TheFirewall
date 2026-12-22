@@ -1,128 +1,129 @@
 name: SQL Server
 
-# Checks SQL Server login detection against a real SQL Server Express.
+# Installs a real SQL Server Express next to TheFirewall and checks that every kind of login reaches Live activity.
 on:
   workflow_dispatch:
   push:
     branches: [ 'claude/**' ]
-    paths: [ '.github/workflows/sql-server.yml' ]
+    paths:
+      - '.github/workflows/sql-server.yml'
+      - 'src/TheFirewall.Core/Configuration/BuiltInSources.cs'
+      - 'src/TheFirewall.Core/Engine/BanEngine.cs'
+      - 'src/TheFirewall.Core/Monitoring/**'
+      - 'src/TheFirewall.Service/Windows/SqlServerInspector.cs'
+      - 'src/TheFirewall.Service/Windows/WindowsEventLogMonitor.cs'
 
 permissions:
   contents: read
 
 jobs:
-  probe-sql:
+  sql-server:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish the service
+        run: dotnet publish src/TheFirewall.Service -c Release -r win-x64 --self-contained -o artifacts/sql-test
+
       - name: Install SQL Server Express
         shell: pwsh
         run: |
-          choco install sql-server-express -y --no-progress | Select-Object -Last 15
-          Get-Service *SQL* | Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
+          choco install sql-server-express -y --no-progress | Select-Object -Last 5
+          (Get-Service 'MSSQL$SQLEXPRESS').WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
 
-      - name: Dump real login events
+      - name: Every SQL Server login is shown
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $svc = (Resolve-Path artifacts/sql-test/TheFirewall.Service.exe).Path
           $root = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'
-          Get-ItemProperty "$root\Instance Names\SQL" | Format-List | Out-String | Write-Host
-          $id = (Get-ItemProperty "$root\Instance Names\SQL").SQLEXPRESS
-          $key = "$root\$id\MSSQLServer"
-          Get-ItemProperty $key | Format-List | Out-String | Write-Host
-          Write-Host "AuditLevel after a fresh install: '$((Get-ItemProperty $key).AuditLevel)'"
+          $key = "$root\$((Get-ItemProperty "$root\Instance Names\SQL").SQLEXPRESS)\MSSQLServer"
 
           function Connect-Sql([string]$cs) {
-            $c = New-Object System.Data.SqlClient.SqlConnection ($cs + ';Pooling=false;Connect Timeout=10')
-            try { $c.Open(); Write-Host "  opened: $cs"; return $c } catch { Write-Host "  failed: $cs -> $($_.Exception.InnerException.Message)"; return $null }
+            $c = New-Object System.Data.SqlClient.SqlConnection ($cs + ';Pooling=false;Connect Timeout=15')
+            try { $c.Open(); $c.Close(); 'opened' } catch { "refused: $($_.Exception.InnerException.Message)" }
           }
-          function Invoke-Sql([string]$sql) {
-            $c = Connect-Sql 'Server=(local)\SQLEXPRESS;Integrated Security=true'
-            $k = $c.CreateCommand(); $k.CommandText = $sql; $k.ExecuteNonQuery() | Out-Null; $c.Close()
+          function Get-Activity { (& $svc activity 300 | Out-String) -split "`r?`n" | Where-Object { $_ -match 'MSSQL' } }
+          function Wait-Activity([string]$what, [string]$pattern) {
+            $deadline = (Get-Date).AddSeconds(40)
+            do { Start-Sleep -Seconds 2; $found = @(Get-Activity | Where-Object { $_ -match $pattern }) } until ($found.Count -gt 0 -or (Get-Date) -gt $deadline)
+            if ($found.Count -eq 0) { Get-Activity | ForEach-Object { Write-Host "   $_" }; throw "Not shown: $what" }
+            Write-Host "   ok: $what"
+            Write-Host "       $($found[0])"
           }
-          function Show-Events([datetime]$since, [string]$label) {
-            Start-Sleep -Seconds 3
-            Write-Host "==== $label"
-            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
-              Where-Object { $_.ProviderName -like 'MSSQL*' -and $_.Id -in 17806, 18450, 18451, 18452, 18453, 18454, 18455, 18456, 18470, 18486, 18487, 18488 } |
-              Sort-Object RecordId | ForEach-Object { Write-Host $_.ToXml(); Write-Host '' }
+          function Get-SqlState { ((& $svc call sql.list | Out-String) | ConvertFrom-Json) }
+          function Invoke-Auditing([bool]$restart) {
+            $file = Join-Path $env:RUNNER_TEMP 'sql-auditing.json'
+            Set-Content $file ('{"instance":"SQLEXPRESS","restart":' + $restart.ToString().ToLowerInvariant() + '}') -Encoding UTF8
+            $out = & $svc call sql.auditing "@$file" | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "sql.auditing failed: $out" }
+            $out | ConvertFrom-Json
           }
 
-          # Mixed mode, TCP on port 14333, named pipes on.
-          Invoke-Sql "CREATE LOGIN tfsql WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; CREATE LOGIN tfoff WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; ALTER LOGIN tfoff DISABLE;"
-          Set-ItemProperty $key LoginMode 2
-          $net = "$key\SuperSocketNetLib"
-          Set-ItemProperty "$net\Tcp" Enabled 1
-          Set-ItemProperty "$net\Tcp\IPAll" TcpPort '14333'
-          Set-ItemProperty "$net\Tcp\IPAll" TcpDynamicPorts ''
-          Set-ItemProperty "$net\Np" Enabled 1
-          Restart-Service 'MSSQL$SQLEXPRESS' -Force
-          Start-Sleep -Seconds 5
-          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
-          $all = @(
-            'Server=(local)\SQLEXPRESS;Integrated Security=true',
-            "Server=tcp:$ip,14333;Integrated Security=true",
-            'Server=tcp:127.0.0.1,14333;User ID=tfsql;Password=Tf-Pass-2026!x',
-            'Server=np:\\.\pipe\MSSQL$SQLEXPRESS\sql\query;User ID=tfsql;Password=Tf-Pass-2026!x',
-            'Server=(local)\SQLEXPRESS;User ID=sa;Password=wrong',
-            "Server=tcp:$ip,14333;User ID=sa;Password=wrong",
-            "Server=tcp:$ip,14333;User ID=nosuchlogin;Password=wrong",
-            "Server=tcp:$ip,14333;User ID=tfoff;Password=Tf-Pass-2026!x",
-            "Server=tcp:$ip,14333;Database=nosuchdb;User ID=tfsql;Password=Tf-Pass-2026!x",
-            'Server=np:\\.\pipe\MSSQL$SQLEXPRESS\sql\query;User ID=sa;Password=wrong'
-          )
-          $t = Get-Date
-          foreach ($cs in $all) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
-          Show-Events $t 'Default auditing'
+          try {
+            # Mixed mode, TCP on port 14333, named pipes on.
+            $c = New-Object System.Data.SqlClient.SqlConnection 'Server=(local)\SQLEXPRESS;Integrated Security=true'
+            $c.Open()
+            $k = $c.CreateCommand()
+            $k.CommandText = "CREATE LOGIN tfsql WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; CREATE LOGIN tfoff WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; ALTER LOGIN tfoff DISABLE;"
+            $k.ExecuteNonQuery() | Out-Null
+            $c.Close()
+            Set-ItemProperty $key LoginMode 2
+            $net = "$key\SuperSocketNetLib"
+            Set-ItemProperty "$net\Tcp" Enabled 1
+            Set-ItemProperty "$net\Tcp\IPAll" TcpPort '14333'
+            Set-ItemProperty "$net\Tcp\IPAll" TcpDynamicPorts ''
+            Set-ItemProperty "$net\Np" Enabled 1
+            Restart-Service 'MSSQL$SQLEXPRESS' -Force
 
-          Set-ItemProperty $key AuditLevel 3
-          $t = Get-Date
-          foreach ($cs in $all[0..2]) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
-          Show-Events $t 'AuditLevel 3, SQL Server not restarted'
+            & $svc install
+            if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }
+            Start-Sleep -Seconds 15
 
-          Restart-Service 'MSSQL$SQLEXPRESS' -Force
-          Start-Sleep -Seconds 5
-          $t = Get-Date
-          foreach ($cs in $all) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
-          Show-Events $t 'AuditLevel 3, restarted'
-          Get-CimInstance Win32_Service -Filter "Name LIKE 'MSSQL%' OR Name LIKE 'SQLAgent%'" | Format-Table Name, ProcessId, StartMode, StartName -AutoSize | Out-String | Write-Host
+            $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+            $good = 'Tf-Pass-2026!x'
 
-  probe-tray:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - name: Sessions, taskbar and starting a sign-in task from a service account
-        shell: pwsh
-        run: |
-          (Get-CimInstance Win32_OperatingSystem).Caption
-          query user 2>&1 | Out-String | Write-Host
-          query session 2>&1 | Out-String | Write-Host
-          "my session: $((Get-Process -Id $PID).SessionId), user $(whoami)"
-          Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id, SessionId | Out-String | Write-Host
-          "NotifyIconSettings: $(Test-Path 'HKCU:\Control Panel\NotifyIconSettings')"
-          Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath | Out-String | Write-Host }
+            Write-Host '1. Failed logins are shown with SQL Server as installed.'
+            Connect-Sql "Server=tcp:$ip,14333;User ID=tfwrong;Password=no" | Write-Host
+            Connect-Sql "Server=tcp:$ip,14333;User ID=tfoff;Password=$good" | Write-Host
+            Connect-Sql "Server=tcp:$ip,14333;Database=nosuchdb;User ID=tfsql;Password=$good" | Write-Host
+            Connect-Sql 'Server=(local)\SQLEXPRESS;User ID=tflocal;Password=no' | Write-Host
+            $address = [regex]::Escape($ip)
+            Wait-Activity 'an unknown login, with its address and reason' "$address .*user=tfwrong .*Could not find a login"
+            Wait-Activity 'a disabled login' "$address .*user=tfoff"
+            Wait-Activity 'a database that does not exist' "$address .*user=tfsql .*Failed to open the explicitly specified database"
+            Wait-Activity 'a failed login from this computer' 'user=tflocal .*from this computer'
 
-          $xml = @'
-          <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-            <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
-            <Principals><Principal id="Users"><GroupId>S-1-5-32-544</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-            <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
-            <Actions Context="Users"><Exec><Command>C:\Windows\System32\charmap.exe</Command></Exec></Actions>
-          </Task>
-          '@
-          Register-ScheduledTask -TaskName 'tfprobe' -Xml $xml | Out-Null
-          $session = (Get-Process -Id $PID).SessionId
-          Set-Content C:\probe.ps1 @"
-          `$s = New-Object -ComObject Schedule.Service; `$s.Connect(); `$t = `$s.GetFolder('\').GetTask('tfprobe')
-          whoami | Out-File C:\probe.txt
-          foreach (`$sid in $session, 1) { try { `$r = `$t.RunEx(`$null, 4, `$sid, `$null); "RunEx `$sid ok" | Out-File C:\probe.txt -Append } catch { "RunEx `$sid failed: `$_" | Out-File C:\probe.txt -Append } }
-          Start-Sleep 3
-          Get-Process charmap -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Out-File C:\probe.txt -Append
-          "@
-          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\probe.ps1'
-          Register-ScheduledTask -TaskName 'tfprobesys' -Action $action -User 'SYSTEM' -RunLevel Highest | Out-Null
-          Start-ScheduledTask tfprobesys
-          Start-Sleep -Seconds 12
-          Get-Content C:\probe.txt | Write-Host
-          (Get-ScheduledTaskInfo tfprobe) | Format-List | Out-String | Write-Host
-          Get-CimInstance Win32_Process -Filter "Name='charmap.exe'" | ForEach-Object { "charmap $($_.ProcessId) session $($_.SessionId) owner $((Invoke-CimMethod $_ -MethodName GetOwner).User)" }
+            Write-Host '2. TheFirewall notices that successful logins are not logged, and turns that on.'
+            $state = @(Get-SqlState)
+            Write-Host "   $($state[0].name): audit level $($state[0].auditLevel), $($state[0].state)"
+            if ($state[0].state -ne 'NoSuccesses') { throw 'The missing successful logins were not noticed.' }
+            $state = @(Invoke-Auditing $false)
+            if ($state[0].state -ne 'RestartNeeded' -or (Get-ItemProperty $key).AuditLevel -ne 3) { throw "Auditing was not turned on: $($state[0].state)" }
+            $before = (Get-CimInstance Win32_Service -Filter "Name = 'MSSQL`$SQLEXPRESS'").ProcessId
+            $state = @(Invoke-Auditing $true)
+            $after = (Get-CimInstance Win32_Service -Filter "Name = 'MSSQL`$SQLEXPRESS'").ProcessId
+            if ($state[0].state -ne 'Fine' -or $before -eq $after) { throw "SQL Server was not restarted: $($state[0].state)" }
+
+            Write-Host '3. Successful logins are shown.'
+            Start-Sleep -Seconds 5
+            Connect-Sql "Server=tcp:$ip,14333;User ID=tfsql;Password=$good" | Write-Host
+            Connect-Sql 'Server=(local)\SQLEXPRESS;Integrated Security=true' | Write-Host
+            Connect-Sql "Server=np:\\.\pipe\MSSQL`$SQLEXPRESS\sql\query;User ID=tfsql;Password=$good" | Write-Host
+            Wait-Activity 'a SQL Server login, with its address' "SuccessfulLogin .*$address .*user=tfsql"
+            Wait-Activity 'a Windows account on this computer' "SuccessfulLogin .*user=$([regex]::Escape($env:USERNAME)) .*from this computer"
+            Wait-Activity 'a login over a named pipe' 'SuccessfulLogin .*user=tfsql .*named pipe'
+            if (Get-Activity | Where-Object { $_ -match 'SuccessfulLogin' -and $_ -match 'NT SERVICE' }) { throw "A Windows service's own connection was shown." }
+
+            & $svc uninstall
+          }
+          finally {
+            Get-Activity | ForEach-Object { Write-Host "   $_" }
+            Get-ChildItem (Join-Path $env:ProgramData 'TheFirewall\logs') -Filter 'service-*.log' -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 60 }
+          }

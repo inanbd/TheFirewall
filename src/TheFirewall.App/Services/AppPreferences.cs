@@ -14,8 +14,14 @@ public sealed class AppPreferences
 
     public bool HasShownTrayHint { get; set; }
 
+    /// <summary>The copy of the app whose tray icon was placed next to the clock.</summary>
+    public string? PinnedTrayApp { get; set; }
+
     /// <summary>Order of the listening ports on the Ports page.</summary>
     public string PortsSort { get; set; } = "reach";
+
+    /// <summary>The SQL Server logging hint the user closed ("instance:state").</summary>
+    public string? HiddenSqlHint { get; set; }
 
     public double WindowWidth { get; set; } = 1180;
 

@@ -79,7 +79,7 @@ jobs:
 
       - name: End-to-end test (app starts the service, attackers get banned in Windows Firewall)
         shell: pwsh
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = (Resolve-Path artifacts/publish/win-x64).Path
@@ -111,6 +111,66 @@ jobs:
             Stop-Service TheFirewall
             (Get-Service TheFirewall).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
             Invoke-EnsureService 'start'
+
+            Write-Host '2a. The tray icon appears by itself once the service runs, and is placed next to the clock.'
+            $mySession = (Get-Process -Id $PID).SessionId
+            function Get-TrayApp { @(Get-CimInstance Win32_Process -Filter "Name = 'TheFirewall.exe'" | Where-Object { $_.SessionId -eq $mySession -and $_.CommandLine -match '--tray' }) }
+            function Wait-TrayApp([string]$label) {
+              $deadline = (Get-Date).AddSeconds(40)
+              while ((Get-TrayApp).Count -eq 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+              $found = Get-TrayApp
+              Write-Host "   tray app ($label): $($found | ForEach-Object { "process $($_.ProcessId), session $($_.SessionId), $($_.CommandLine)" })"
+              if ($found.Count -ne 1) { throw "Expected one tray app ($label), found $($found.Count)." }
+              if (-not $found[0].CommandLine.Contains($app)) { throw 'The tray app was started from another folder.' }
+              $found[0].ProcessId
+            }
+            $trayId = Wait-TrayApp 'after the service was installed'
+            $xml = [xml](schtasks /Query /TN 'TheFirewall\Tray' /XML | Out-String)
+            if ($xml.Task.Actions.Exec.Command -ne $app) { throw "The sign-in task starts $($xml.Task.Actions.Exec.Command)." }
+
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              Start-Sleep -Seconds 2
+              $entry = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } |
+                Where-Object { $_.ExecutablePath -like '*TheFirewall.exe' } | Select-Object -First 1
+              $appLogText = Get-Content (Join-Path $env:LOCALAPPDATA 'TheFirewall\app.log') -Raw -ErrorAction SilentlyContinue
+            } until (($entry.IsPromoted -eq 1 -and $appLogText -match 'The tray icon is shown') -or (Get-Date) -gt $deadline)
+            Write-Host "   taskbar entry: $($entry.ExecutablePath), next to the clock: $($entry.IsPromoted)"
+            if ($appLogText -notmatch 'The tray icon is shown') { throw 'The taskbar does not show the tray icon.' }
+            if ($entry.IsPromoted -ne 1) { throw 'The tray icon was not placed next to the clock.' }
+
+            Write-Host '   Explorer restarts: the icon comes back.'
+            Get-Process explorer | Where-Object SessionId -eq $mySession | Stop-Process -Force
+            Start-Sleep -Seconds 6
+            if (-not (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mySession)) { Start-Process explorer.exe }
+            Start-Sleep -Seconds 45
+            Get-Content (Join-Path $env:LOCALAPPDATA 'TheFirewall\app.log') -Tail 6 | ForEach-Object { Write-Host "   | $_" }
+            if ((Get-Content (Join-Path $env:LOCALAPPDATA 'TheFirewall\app.log') | Where-Object { $_ -match 'tray icon (is shown|yet)|show the tray icon yet' } | Select-Object -Last 1) -notmatch 'is shown') { throw 'The icon did not come back after Explorer restarted.' }
+
+            Write-Host '   A restart of the service keeps the one icon, and brings it back when it was closed.'
+            Restart-Service TheFirewall
+            Start-Sleep -Seconds 8
+            if ((Wait-TrayApp 'after a restart') -ne $trayId) { throw 'The running tray app was replaced.' }
+            Stop-Process -Id $trayId -Force
+            Restart-Service TheFirewall
+            [void](Wait-TrayApp 'after it was closed')
+
+            Write-Host '2b2. Starting with Windows can be turned off and on, and the choice survives repairs.'
+            function Get-StartMode { (Get-CimInstance Win32_Service -Filter "Name = 'TheFirewall'").StartMode }
+            if ((Get-StartMode) -ne 'Auto') { throw "The service does not start with Windows by default: $(Get-StartMode)" }
+            & $svc autostart off
+            if ($LASTEXITCODE -ne 0 -or (Get-StartMode) -ne 'Manual') { throw "autostart off left the start mode at $(Get-StartMode)." }
+            & $svc configure
+            if ((Get-StartMode) -ne 'Manual') { throw 'A repair turned starting with Windows on again.' }
+            Get-Process TheFirewall -ErrorAction SilentlyContinue | Stop-Process -Force
+            Stop-Service TheFirewall
+            $tray = Start-Process $app -ArgumentList '--tray' -PassThru
+            Start-Sleep -Seconds 10
+            if ((Get-Service TheFirewall).Status -ne 'Stopped') { throw 'The tray icon started the service although it should not start with Windows.' }
+            Stop-Process -Id $tray.Id -Force
+            Invoke-EnsureService 'opened by hand'
+            & $svc autostart on
+            if ($LASTEXITCODE -ne 0 -or (Get-StartMode) -ne 'Auto') { throw "autostart on left the start mode at $(Get-StartMode)." }
 
             Write-Host '2b. Through the service pipe an elevated administrator may change settings; a standard user is read-only.'
             $adminOut = Join-Path $env:RUNNER_TEMP 'check-admin.txt'
@@ -581,6 +641,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "uninstall failed ($LASTEXITCODE)" }
             if (Get-Service TheFirewall -ErrorAction SilentlyContinue) { throw 'The service is still installed.' }
             if (Get-NetFirewallRule -DisplayName 'TheFirewall_*' -ErrorAction SilentlyContinue) { throw 'Firewall rules were left behind.' }
+            if (Get-ScheduledTask -TaskPath '\TheFirewall\' -ErrorAction SilentlyContinue) { throw 'The tray sign-in task was left behind.' }
+            if (Test-Path 'HKLM:\SOFTWARE\TheFirewall') { throw 'The startup choices were left behind.' }
+
+            # The tray app keeps running without its service; close it so that its files can be changed below.
+            Get-Process TheFirewall -ErrorAction SilentlyContinue | Stop-Process -Force
 
             Write-Host '5. A portable copy extracted from a downloaded zip (marked as coming from the internet) installs the service too.'
             $marked = @(Get-ChildItem $dir -File | Where-Object { $_.Extension -in '.exe', '.dll' })
@@ -644,6 +709,7 @@ jobs:
             Write-Host 'End-to-end test passed.'
           }
           finally {
+            Get-Process TheFirewall -ErrorAction SilentlyContinue | Stop-Process -Force
             Get-ChildItem (Join-Path $env:ProgramData 'TheFirewall\logs') -Filter 'service-*.log' -ErrorAction SilentlyContinue |
               ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
             foreach ($name in 'app.log', 'app-errors.log') {

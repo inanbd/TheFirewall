@@ -111,6 +111,12 @@ public interface IFirewallClient
 
     Task<List<FeedInfoDto>> RefreshFeedsAsync();
 
+    /// <summary>SQL Server instances on this computer, and whether all of their logins reach the Windows log.</summary>
+    Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> GetSqlServersAsync();
+
+    /// <summary>Makes an instance log every login, or restarts it so that this applies.</summary>
+    Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> ChangeSqlAuditingAsync(string instance, bool restart);
+
     // ---- Temporary access
     /// <summary>Whether the access page is running, its addresses and certificate, and what is open right now.</summary>
     Task<TheFirewall.Core.Access.AccessStatus> GetAccessStatusAsync();

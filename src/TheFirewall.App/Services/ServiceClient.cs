@@ -263,6 +263,13 @@ public sealed class ServiceClient(Dispatcher dispatcher) : IFirewallClient
     public Task<TheFirewall.Core.Ports.ListeningPortsResponse> GetListeningPortsAsync() =>
         Request<TheFirewall.Core.Ports.ListeningPortsResponse>(IpcCommands.ListeningPorts);
 
+    public Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> GetSqlServersAsync() =>
+        Request<List<TheFirewall.Core.Monitoring.SqlServerInstance>>(IpcCommands.SqlServers);
+
+    public Task<List<TheFirewall.Core.Monitoring.SqlServerInstance>> ChangeSqlAuditingAsync(string instance, bool restart) =>
+        Request<List<TheFirewall.Core.Monitoring.SqlServerInstance>>(IpcCommands.SqlAuditing,
+            new TheFirewall.Core.Monitoring.SqlAuditingRequest { Instance = instance, Restart = restart });
+
     public Task<List<FeedInfoDto>> RefreshFeedsAsync() => Request<List<FeedInfoDto>>(IpcCommands.RefreshFeeds);
 
     public Task<AccessStatus> GetAccessStatusAsync() => Request<AccessStatus>(IpcCommands.AccessStatus);

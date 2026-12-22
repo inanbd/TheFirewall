@@ -246,6 +246,10 @@ internal sealed class WindowsPortInspector(WindowsFirewallBackend firewall, Rule
         }
     }
 
+    /// <summary>Process id of a running Windows service, or 0.</summary>
+    internal static int ProcessOfService(string serviceName) =>
+        ServicesByProcess().FirstOrDefault(p => p.Value.Any(s => s.Name.Equals(serviceName, StringComparison.OrdinalIgnoreCase))).Key;
+
     /// <summary>Windows services by the process that hosts them (several services can share one svchost.exe).</summary>
     private static Dictionary<int, List<(string Name, string DisplayName)>> ServicesByProcess()
     {

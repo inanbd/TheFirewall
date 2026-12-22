@@ -94,10 +94,20 @@ public sealed class SingleInstance : IDisposable
         ChangeWindowMessageFilterEx(source.Handle, MessageId, MsgFltAllow, IntPtr.Zero);
     }
 
-    /// <summary>Sends a command to the running instance. Returns false when none was found.</summary>
-    public static bool Send(int command)
+    /// <summary>
+    /// Sends a command to the running instance. Returns false when none was found within <paramref name="waitFor"/>: an
+    /// instance that has only just started can't receive commands yet.
+    /// </summary>
+    public static bool Send(int command, TimeSpan waitFor = default)
     {
+        var until = DateTime.UtcNow + waitFor;
         var hwnd = FindWindowEx(new IntPtr(-3), IntPtr.Zero, null, WindowTitle);
+        while (hwnd == IntPtr.Zero && DateTime.UtcNow < until)
+        {
+            Thread.Sleep(150);
+            hwnd = FindWindowEx(new IntPtr(-3), IntPtr.Zero, null, WindowTitle);
+        }
+
         if (hwnd == IntPtr.Zero)
         {
             return false;
