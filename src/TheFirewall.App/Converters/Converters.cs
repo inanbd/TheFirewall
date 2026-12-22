@@ -268,6 +268,31 @@ public sealed class PortExposureToGlyphConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }
 
+/// <summary>Colour for the advice about closing a port: safe (green), check first (amber), could cut you off (red).</summary>
+public sealed class PortAdviceToBrushConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    {
+        PortAdviceLevel.SafeToClose => ThemeBrushes.Success,
+        PortAdviceLevel.KeepReachable => ThemeBrushes.Danger,
+        _ => ThemeBrushes.Warning,
+    };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
+public sealed class PortAdviceToGlyphConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    {
+        PortAdviceLevel.SafeToClose => "\uE73E",    // check mark
+        PortAdviceLevel.KeepReachable => "\uE7BA",  // warning
+        _ => "\uE946",                              // info
+    };
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
+}
+
 public sealed class ActivityTypeToBrushConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch

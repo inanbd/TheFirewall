@@ -741,10 +741,17 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             var policy = inspector.GetPolicy();
             var s = settings;
             var now = time.GetUtcNow();
+            var connections = inspector.GetConnections().ToLookup(c => c.LocalPort, c => IPUtility.Normalize(c.RemoteAddress));
             foreach (var port in ports)
             {
                 port.KnownName ??= PortCatalog.GetName(port.Port);
                 PortReachability.Evaluate(port, rules, policy, s, now, time.LocalTimeZone);
+                if (port.Protocol == "TCP" && port.Exposure != PortExposure.LocalOnly)
+                {
+                    var connected = connections[port.Port].ToList();
+                    port.Connections = connected.Count;
+                    port.OutsideConnections = [.. connected.Distinct().Where(a => !IsProtected(a, s)).Take(100).Select(a => a.ToString())];
+                }
             }
 
             return new ListeningPortsResponse
@@ -758,6 +765,11 @@ public sealed class FirewallCoordinator : IAsyncDisposable
             return new ListeningPortsResponse { Error = "Unable to list listening ports: " + ex.Message };
         }
     }
+
+    /// <summary>True for addresses that keep access to closed ports: this computer, the local network and the whitelist.</summary>
+    private bool IsProtected(System.Net.IPAddress address, FirewallSettings s) =>
+        System.Net.IPAddress.IsLoopback(address) || (!s.BanPolicy.ProcessInternalAddresses && IPUtility.IsInternal(address)) ||
+        Engine.Context.IsWhitelisted(address, address.ToString());
 
     /// <summary>Deletes every firewall rule TheFirewall created (used on uninstall).</summary>
     public int RemoveAllRules() => synchronizer?.RemoveAll(FirewallPlanner.SanitizePrefix(settings.General.FirewallRulePrefix)) ?? 0;

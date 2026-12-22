@@ -59,7 +59,7 @@
 
         <StackPanel x:Name="RestrictedPanel" Margin="28,8,0,0">
           <TextBlock Text="Addresses" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
-          <TextBox x:Name="AddressesBox" AcceptsReturn="True" Height="76" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+          <TextBox x:Name="AddressesBox" AcceptsReturn="True" MinHeight="76" MaxHeight="200" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
                    FontFamily="Cascadia Mono, Consolas" TextChanged="OnChanged" />
           <TextBlock Text="One per line or comma separated: addresses, CIDR blocks (203.0.113.0/24) or ranges." Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" />
 

@@ -441,7 +441,7 @@ public class PackageRuleTests
     [InlineData("103.137.228.0/255.255.255.0,119.148.102.0/255.255.255.0", "103.137.228.0/24, 119.148.102.0/24")]
     [InlineData("1.1.1.1/255.255.255.255,2.2.2.2/255.255.255.255,3.3.3.3/255.255.255.255,4.4.4.4/255.255.255.255,5.5.5.5/255.255.255.255",
         "1.1.1.1, 2.2.2.2, 3.3.3.3 and 2 more")]
-    [InlineData("LocalSubnet", "LocalSubnet")]
+    [InlineData("LocalSubnet", "your local network")]
     [InlineData("2001:db8::1/128,2001:db8::/48", "2001:db8::1, 2001:db8::/48")]
     public void Address_lists_from_windows_are_shortened(string list, string expected) =>
         Assert.Equal(expected, Ports.PortReachability.DescribeAddresses(list));
@@ -461,5 +461,123 @@ public class PackageRuleTests
         var inactive = Port();
         Ports.PortReachability.Evaluate(inactive, [wifiDirect], new Ports.FirewallPolicyInfo(), new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
         Assert.Equal(Ports.PortExposure.Blocked, inactive.Exposure);
+    }
+}
+
+public class PortSuggestionTests
+{
+    private static Ports.ListeningPort Listening(int number, string protocol = "TCP", string? process = "svchost", string[]? services = null, params string[] outside) => new()
+    {
+        Protocol = protocol,
+        Port = number,
+        Addresses = ["0.0.0.0"],
+        ProcessName = process,
+        ProcessPath = process is null ? null : $@"C:\Windows\System32\{process}.exe",
+        ServiceNames = [.. services ?? []],
+        KnownName = Ports.PortCatalog.GetName(number),
+        OutsideConnections = [.. outside],
+    };
+
+    private static Ports.ListeningPort Evaluate(Ports.ListeningPort port, IReadOnlyList<Ports.FirewallRuleInfo> rules, FirewallSettings? settings = null)
+    {
+        Ports.PortReachability.Evaluate(port, rules, new Ports.FirewallPolicyInfo(), settings ?? new FirewallSettings(), DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+        return port;
+    }
+
+    private static Ports.FirewallRuleInfo Allow(string name, string remote, int protocol = 256) =>
+        new() { Name = name, RawName = name, Enabled = true, Allow = true, Protocol = protocol, RemoteAddresses = remote };
+
+    [Fact]
+    public void Managing_a_port_open_to_some_addresses_starts_with_all_of_them()
+    {
+        // As Windows writes the addresses of the allow rule IPBan leaves behind; the list shows three of them.
+        var addresses = Enumerable.Range(1, 11).Select(i => $"203.0.113.{i}").ToList();
+        var port = Evaluate(Listening(500, "UDP", services: ["IKEEXT"]),
+            [Allow("IPBan_GlobalWhitelist_0", string.Join(",", addresses.Select(a => a + "/255.255.255.255")))]);
+        Assert.Equal(Ports.PortExposure.OpenToSome, port.Exposure);
+        Assert.Contains("203.0.113.1, 203.0.113.2, 203.0.113.3 and 8 more", port.ExposureText, StringComparison.Ordinal);
+
+        var rule = Ports.PortReachability.SuggestRule(port);
+        Assert.Equal(PortAccess.Restricted, rule.Access);
+        Assert.Equal(addresses, rule.AllowedAddresses.Split(','));
+        Assert.Equal((RuleProtocol.Udp, "500", "IPsec (IKE)"), (rule.Protocol, rule.Ports, rule.Name));
+        Assert.Equal("All 11 addresses that can connect today are filled in below.", Ports.PortReachability.SuggestionNote(port, rule));
+
+        var settings = new FirewallSettings();
+        settings.Ports.Add(rule);
+        SettingsStore.Normalize(settings);
+        Assert.Empty(SettingsStore.Validate(settings));
+    }
+
+    [Fact]
+    public void Addresses_of_every_rule_and_group_are_carried_over()
+    {
+        var settings = new FirewallSettings();
+        settings.CustomRules.Add(new CustomFirewallRule { Name = "Partners", Action = RuleAction.Allow, Protocol = RuleProtocol.Tcp, LocalPorts = "1433", RemoteAddresses = "198.51.100.0/24", RemoteGroups = ["office"] });
+        var port = Evaluate(Listening(1433, process: "sqlservr"),
+            [Allow("A", "203.0.113.7/255.255.255.255,LocalSubnet", 6), Allow("B", "203.0.113.7/255.255.255.255,2001:db8::/48,DefaultGateway")], settings);
+        var rule = Ports.PortReachability.SuggestRule(port);
+        Assert.Equal("203.0.113.7,2001:db8::/48,198.51.100.0/24", rule.AllowedAddresses);
+        Assert.Equal(["office"], rule.AllowedGroups);
+        Assert.Contains("the default gateway", Ports.PortReachability.SuggestionNote(port, rule), StringComparison.Ordinal);
+        Assert.Contains("allowed by \"A\" and 2 other rules", port.ExposureText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ports_open_to_the_local_network_only_start_closed_and_stay_reachable_there()
+    {
+        var port = Evaluate(Listening(445, process: "System"), [Allow("File and Printer Sharing (SMB-In)", "LocalSubnet", 6)]);
+        var closed = Ports.PortReachability.SuggestRule(port);
+        Assert.Equal((PortAccess.Nobody, string.Empty), (closed.Access, closed.AllowedAddresses));
+        Assert.Contains("Only your local network can connect today", Ports.PortReachability.SuggestionNote(port, closed), StringComparison.Ordinal);
+
+        // When the local network has no special treatment, closing would cut it off, so its addresses are filled in.
+        var restricted = Ports.PortReachability.SuggestRule(port, localNetworkProtected: false);
+        Assert.Equal(PortAccess.Restricted, restricted.Access);
+        Assert.Contains("192.168.0.0/16", restricted.AllowedAddresses, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Open_and_blocked_ports_start_as_they_are()
+    {
+        Assert.Equal(PortAccess.Everyone, Ports.PortReachability.SuggestRule(Evaluate(Listening(80), [Allow("Web", "*", 6)])).Access);
+        Assert.Equal(PortAccess.Nobody, Ports.PortReachability.SuggestRule(Evaluate(Listening(80), [])).Access);
+    }
+
+    [Theory]
+    [InlineData("TCP", 3389, "svchost", "TermService", Ports.PortAdviceLevel.KeepReachable, "Remote Desktop")]
+    [InlineData("TCP", 33890, "svchost", "TermService", Ports.PortAdviceLevel.KeepReachable, "Remote Desktop")]
+    [InlineData("UDP", 3389, "svchost", "TermService", Ports.PortAdviceLevel.CheckFirst, "UDP")]
+    [InlineData("TCP", 22, "sshd", "sshd", Ports.PortAdviceLevel.KeepReachable, "SSH")]
+    [InlineData("UDP", 68, "svchost", "Dhcp", Ports.PortAdviceLevel.KeepReachable, "DHCP")]
+    [InlineData("UDP", 500, "svchost", "IKEEXT", Ports.PortAdviceLevel.SafeToClose, "no VPN server")]
+    [InlineData("TCP", 135, "svchost", "RpcSs", Ports.PortAdviceLevel.SafeToClose, "RPC")]
+    [InlineData("TCP", 445, "System", null, Ports.PortAdviceLevel.SafeToClose, "file and printer sharing")]
+    [InlineData("TCP", 49664, "lsass", null, Ports.PortAdviceLevel.SafeToClose, "remote administration")]
+    [InlineData("TCP", 49700, "sqlservr", "MSSQL$SHOP", Ports.PortAdviceLevel.CheckFirst, "SQL Server")]
+    [InlineData("TCP", 1433, "sqlservr", "MSSQLSERVER", Ports.PortAdviceLevel.CheckFirst, "SQL Server")]
+    [InlineData("TCP", 443, "System", null, Ports.PortAdviceLevel.CheckFirst, "Web server")]
+    [InlineData("TCP", 49800, "myapp", null, Ports.PortAdviceLevel.CheckFirst, "myapp")]
+    [InlineData("TCP", 50000, "System", null, Ports.PortAdviceLevel.CheckFirst, "doesn't know")]
+    [InlineData("TCP", 50001, null, null, Ports.PortAdviceLevel.CheckFirst, "doesn't know")]
+    public void Advice_says_what_closing_a_port_does(string protocol, int number, string? process, string? service, Ports.PortAdviceLevel level, string about)
+    {
+        var advice = Ports.PortGuide.Describe(Listening(number, protocol, process, service is null ? null : [service]));
+        Assert.Equal(level, advice.Level);
+        Assert.Contains(about, advice.About, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".", advice.IfClosed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Advice_looks_at_the_rest_of_the_computer_and_at_who_is_connected()
+    {
+        var ike = Listening(500, "UDP", services: ["IKEEXT"]);
+        var vpn = Listening(1723, process: "System");
+        Assert.Equal(Ports.PortAdviceLevel.KeepReachable, Ports.PortGuide.Describe(ike, [ike, vpn]).Level);
+
+        var share = Listening(445, process: "System", outside: ["203.0.113.7"]);
+        Assert.Equal(Ports.PortAdviceLevel.CheckFirst, Ports.PortGuide.Describe(share).Level);
+        Assert.Equal("203.0.113.7", Ports.PortGuide.ConnectedText(share));
+        Assert.Null(Ports.PortGuide.ConnectedText(ike));
     }
 }

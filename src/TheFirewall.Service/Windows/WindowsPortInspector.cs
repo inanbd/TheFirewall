@@ -37,6 +37,23 @@ internal sealed class WindowsPortInspector(WindowsFirewallBackend firewall, Rule
 
     public FirewallPolicyInfo GetPolicy() => firewall.GetPolicyInfo();
 
+    public IReadOnlyList<PortConnection> GetConnections()
+    {
+        try
+        {
+            var connections = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections();
+            return [.. connections
+                .Where(c => c.State == System.Net.NetworkInformation.TcpState.Established && !IPAddress.IsLoopback(c.RemoteEndPoint.Address) &&
+                            !c.RemoteEndPoint.Address.Equals(c.LocalEndPoint.Address))
+                .Select(c => new PortConnection(c.LocalEndPoint.Port, c.RemoteEndPoint.Address))];
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException)
+        {
+            // Only used to say who is connected right now.
+            return [];
+        }
+    }
+
     public IReadOnlyList<ListeningPort> GetListeningPorts()
     {
         var endpoints = new List<(string Protocol, IPAddress Address, int Port, int Pid)>();

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json.Serialization;
 using TheFirewall.Core.Configuration;
 using TheFirewall.Core.Firewall;
+using TheFirewall.Core.Networking;
 
 namespace TheFirewall.Core.Ports;
 
@@ -64,7 +65,28 @@ public sealed class ListeningPort
 
     /// <summary>The Ports page entry that manages this port, if any.</summary>
     public string? ManagedPortId { get; set; }
+
+    /// <summary>
+    /// For <see cref="PortExposure.OpenToSome"/> through Windows Firewall or custom rules: every address that may connect
+    /// (comma separated, never shortened).
+    /// </summary>
+    public string AllowedAddresses { get; set; } = string.Empty;
+
+    /// <summary>IP groups (ids) that may connect through custom rules.</summary>
+    public List<string> AllowedGroups { get; set; } = [];
+
+    /// <summary>Windows address keywords that may connect, such as "LocalSubnet"; they have no fixed addresses.</summary>
+    public List<string> AllowedKeywords { get; set; } = [];
+
+    /// <summary>TCP connections to this port right now, from other computers.</summary>
+    public int Connections { get; set; }
+
+    /// <summary>Addresses connected to this port right now that are neither whitelisted nor on the local network.</summary>
+    public List<string> OutsideConnections { get; set; } = [];
 }
+
+/// <summary>An open TCP connection to a local port.</summary>
+public readonly record struct PortConnection(int LocalPort, IPAddress RemoteAddress);
 
 public sealed class ListeningPortsResponse
 {
@@ -144,6 +166,9 @@ public interface IPortInspector
     IReadOnlyList<FirewallRuleInfo> GetInboundRules();
 
     FirewallPolicyInfo GetPolicy();
+
+    /// <summary>TCP connections that are open right now, without those of this computer to itself.</summary>
+    IReadOnlyList<PortConnection> GetConnections() => [];
 }
 
 /// <summary>A common service and its port, for quick-add buttons and naming listening ports.</summary>
@@ -269,16 +294,18 @@ public static class PortReachability
             return;
         }
 
-        var allowSome = matching.FirstOrDefault(r => r.Allow);
-        if (allowSome is not null)
+        var allowSome = matching.Where(r => r.Allow).ToList();
+        if (allowSome.Count + customAllow.Count > 0)
         {
-            Set(port, PortExposure.OpenToSome, $"Some addresses ({DescribeAddresses(allowSome.RemoteAddresses)}) may connect: allowed by \"{allowSome.Name}\"{OwnerNote(allowSome)}.");
-            return;
-        }
-
-        if (customAllow.FirstOrDefault() is { } customSome)
-        {
-            Set(port, PortExposure.OpenToSome, $"Only some addresses may connect: allowed by \"{customSome.Name}\" on the Firewall rules page.");
+            SetAllowed(port, allowSome.Select(r => r.RemoteAddresses).Concat(customAllow.Select(r => r.RemoteAddresses)), customAllow.SelectMany(r => r.RemoteGroups));
+            var who = string.Join(", ", new[]
+            {
+                DescribeAddresses(string.Join(",", port.AllowedKeywords.Append(port.AllowedAddresses))),
+                port.AllowedGroups.Count switch { 0 => string.Empty, 1 => "1 IP group", var n => $"{n} IP groups" },
+            }.Where(t => t.Length > 0));
+            var by = allowSome.Select(r => $"\"{r.Name}\"{OwnerNote(r)}").Concat(customAllow.Select(r => $"\"{r.Name}\" on the Firewall rules page")).Distinct().ToList();
+            Set(port, PortExposure.OpenToSome,
+                $"Only some addresses ({who}) may connect: allowed by {(by.Count <= 2 ? string.Join(" and ", by) : $"{by[0]} and {by.Count - 1} other rules")}.");
             return;
         }
 
@@ -289,6 +316,60 @@ public static class PortReachability
         }
 
         Set(port, PortExposure.Blocked, "Blocked: no Windows Firewall rule allows incoming connections to it.");
+    }
+
+    /// <summary>
+    /// A Ports page entry that starts from what the port does today, so that saving it without changes neither opens nor
+    /// closes anything: the addresses that may connect now are carried over completely.
+    /// </summary>
+    /// <param name="port">The listening port.</param>
+    /// <param name="localNetworkProtected">Whether closed ports stay reachable from the local network (the default).</param>
+    public static PortRule SuggestRule(ListeningPort port, bool localNetworkProtected = true)
+    {
+        var addresses = port.AllowedAddresses.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (!localNetworkProtected && port.AllowedKeywords.Any(IsLocalSubnet))
+        {
+            addresses.AddRange(LocalNetworks);
+        }
+
+        var some = port.Exposure == PortExposure.OpenToSome && (addresses.Count > 0 || port.AllowedGroups.Count > 0);
+        return new PortRule
+        {
+            Name = port.KnownName ?? port.Services.FirstOrDefault() ?? port.ProcessName ?? $"Port {port.Port}",
+            Protocol = port.Protocol == "UDP" ? RuleProtocol.Udp : RuleProtocol.Tcp,
+            Ports = port.Port.ToString(CultureInfo.InvariantCulture),
+            Access = port.Exposure == PortExposure.Open ? PortAccess.Everyone : some ? PortAccess.Restricted : PortAccess.Nobody,
+            AllowedAddresses = some ? string.Join(",", addresses) : string.Empty,
+            AllowedGroups = some ? [.. port.AllowedGroups] : [],
+        };
+    }
+
+    /// <summary>What <see cref="SuggestRule"/> carried over, in words for the editor; null when there is nothing to explain.</summary>
+    public static string? SuggestionNote(ListeningPort port, PortRule suggestion)
+    {
+        if (port.Exposure != PortExposure.OpenToSome || port.ManagedPortId is not null)
+        {
+            return null;
+        }
+
+        var count = IPUtility.ParseList(suggestion.AllowedAddresses).Count;
+        var note = suggestion.Access == PortAccess.Restricted
+            ? count switch
+            {
+                0 => "The IP groups that can connect today are selected below.",
+                1 => "The address that can connect today is filled in below.",
+                _ => $"All {count} addresses that can connect today are filled in below.",
+            }
+            : port.AllowedKeywords.Any(IsLocalSubnet)
+                ? "Only your local network can connect today. \"Nobody (closed)\" keeps it that way."
+                : string.Empty;
+        var lost = port.AllowedKeywords.Where(k => !IsLocalSubnet(k)).Select(KeywordText).ToList();
+        if (lost.Count > 0)
+        {
+            note = $"{note} Not carried over, because Windows keeps no fixed addresses for it: {string.Join(", ", lost)}.".Trim();
+        }
+
+        return note.Length == 0 ? null : note;
     }
 
     /// <summary>True when the Ports page entry covers this protocol and port.</summary>
@@ -412,6 +493,33 @@ public static class PortReachability
         return $"{string.Join(", ", parts.Take(shown))} and {parts.Count - shown} more";
     }
 
+    /// <summary>Collects every address, keyword and IP group that may connect, without duplicates.</summary>
+    private static void SetAllowed(ListeningPort port, IEnumerable<string?> lists, IEnumerable<string> groups)
+    {
+        var entries = lists.SelectMany(l => (l ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToLookup(e => IPAddressRange.TryParse(e, out _));
+        port.AllowedAddresses = string.Join(",", entries[true].Select(Readable).Distinct(StringComparer.OrdinalIgnoreCase));
+        port.AllowedKeywords = [.. entries[false].Distinct(StringComparer.OrdinalIgnoreCase)];
+        port.AllowedGroups = [.. groups.Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>What "LocalSubnet" stands for when TheFirewall also treats the local network like any other address.</summary>
+    private static readonly string[] LocalNetworks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"];
+
+    private static bool IsLocalSubnet(string keyword) => keyword.StartsWith("LocalSubnet", StringComparison.OrdinalIgnoreCase);
+
+    private static string KeywordText(string keyword) => keyword.ToUpperInvariant() switch
+    {
+        "LOCALSUBNET" or "LOCALSUBNET4" or "LOCALSUBNET6" => "your local network",
+        "DEFAULTGATEWAY" or "DEFAULTGATEWAY4" or "DEFAULTGATEWAY6" => "the default gateway",
+        "DNS" or "DNS4" or "DNS6" => "the DNS servers",
+        "DHCP" or "DHCP4" or "DHCP6" => "the DHCP servers",
+        "WINS" or "WINS4" or "WINS6" => "the WINS servers",
+        "INTRANET" or "RMTINTRANET" => "the intranet",
+        "INTERNET" => "the internet",
+        _ => keyword,
+    };
+
     private static string Readable(string entry)
     {
         var slash = entry.IndexOf('/', StringComparison.Ordinal);
@@ -422,7 +530,7 @@ public static class PortReachability
             return bits == 32 ? entry[..slash] : $"{entry[..slash]}/{bits}";
         }
 
-        return entry.EndsWith("/128", StringComparison.Ordinal) ? entry[..^4] : entry;
+        return entry.EndsWith("/128", StringComparison.Ordinal) ? entry[..^4] : KeywordText(entry);
     }
 
     private static bool IsAny(string? value) => string.IsNullOrWhiteSpace(value) || value.Trim() == "*";

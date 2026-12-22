@@ -946,6 +946,7 @@ public sealed class DemoClient : IFirewallClient
             P("TCP", 5985, "System", "System", [], []),
             P("TCP", 8080, "node", @"C:\Program Files\nodejs\node.exe", [], []),
             P("UDP", 123, "svchost", svchost, ["Windows Time"], ["W32Time"]),
+            P("UDP", 500, "svchost", svchost, ["IKE and AuthIP IPsec Keying Modules"], ["IKEEXT"]),
             P("UDP", 5353, "svchost", svchost, ["DNS Client"], ["Dnscache"]),
         };
 
@@ -956,12 +957,23 @@ public sealed class DemoClient : IFirewallClient
             new() { Name = "World Wide Web Services (HTTP Traffic-In)", Enabled = true, Allow = true, Protocol = 6, LocalPorts = "80", ApplicationName = "System" },
             new() { Name = "World Wide Web Services (HTTPS Traffic-In)", Enabled = true, Allow = true, Protocol = 6, LocalPorts = "443", ApplicationName = "System" },
             new() { Name = "File and Printer Sharing (SMB-In)", Enabled = true, Allow = true, Protocol = 6, LocalPorts = "445", ApplicationName = "System", RemoteAddresses = "LocalSubnet" },
+            new()
+            {
+                Name = "Old allow list", Enabled = true, Allow = true, Protocol = 17,
+                RemoteAddresses = "203.0.113.7/255.255.255.255,203.0.113.40/255.255.255.255,198.51.100.0/255.255.255.0,192.0.2.15/255.255.255.255,192.0.2.88/255.255.255.255,2001:db8:12::/48",
+            },
             new() { Name = "Node.js JavaScript Runtime", Enabled = true, Allow = true, Protocol = 6, ApplicationName = @"C:\Program Files\nodejs\node.exe" },
         };
 
         foreach (var port in ports)
         {
             port.KnownName = TheFirewall.Core.Ports.PortCatalog.GetName(port.Port);
+            port.OutsideConnections = (port.Protocol, port.Port) switch
+            {
+                ("TCP", 443) => ["203.0.113.90", "198.51.100.23", "192.0.2.61", "192.0.2.77", "198.51.100.140"],
+                ("TCP", 3389) => ["203.0.113.7"],
+                _ => [],
+            };
             TheFirewall.Core.Ports.PortReachability.Evaluate(port, rules, new TheFirewall.Core.Ports.FirewallPolicyInfo(), settings, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
         }
 

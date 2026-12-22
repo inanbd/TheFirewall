@@ -14,6 +14,9 @@ public sealed class AppPreferences
 
     public bool HasShownTrayHint { get; set; }
 
+    /// <summary>Order of the listening ports on the Ports page.</summary>
+    public string PortsSort { get; set; } = "reach";
+
     public double WindowWidth { get; set; } = 1180;
 
     public double WindowHeight { get; set; } = 780;

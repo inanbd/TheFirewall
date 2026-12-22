@@ -21,6 +21,8 @@
   <conv:CountryFlagConverter x:Key="CountryFlag" />
   <conv:PortExposureToBrushConverter x:Key="PortExposureBrush" />
   <conv:PortExposureToGlyphConverter x:Key="PortExposureGlyph" />
+  <conv:PortAdviceToBrushConverter x:Key="PortAdviceBrush" />
+  <conv:PortAdviceToGlyphConverter x:Key="PortAdviceGlyph" />
   <conv:ActivityTypeToBrushConverter x:Key="ActivityBrush" />
   <conv:ActivityTypeToGlyphConverter x:Key="ActivityGlyph" />
   <conv:ActivityTypeToTextConverter x:Key="ActivityText" />

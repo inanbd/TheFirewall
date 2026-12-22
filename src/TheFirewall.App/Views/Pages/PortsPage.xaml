@@ -153,7 +153,7 @@
       <Grid Margin="0,28,0,0">
         <StackPanel Margin="0,0,140,0">
           <TextBlock Text="Listening on this computer" Style="{StaticResource SectionTitle}" Margin="0" />
-          <TextBlock Text="Programs that accept incoming connections, and whether other computers can reach them."
+          <TextBlock Text="Programs that accept incoming connections, who can reach them, and what happens when you close them. Closed ports stay reachable from your local network and whitelist."
                      Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" />
         </StackPanel>
         <Button HorizontalAlignment="Right" VerticalAlignment="Top" Command="{Binding RescanCommand}">
@@ -163,6 +163,15 @@
           </StackPanel>
         </Button>
       </Grid>
+
+      <WrapPanel Margin="0,12,0,0">
+        <TextBlock Text="Show" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <ComboBox MinWidth="210" ItemsSource="{Binding ListeningFilters}" DisplayMemberPath="Text" SelectedValuePath="Key"
+                  SelectedValue="{Binding ListeningFilter}" Margin="0,0,20,0" AutomationProperties.Name="Show ports by who can reach them" />
+        <TextBlock Text="Sort by" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <ComboBox MinWidth="180" ItemsSource="{Binding ListeningSorts}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                  SelectedValue="{Binding ListeningSort}" AutomationProperties.Name="Sort ports by" />
+      </WrapPanel>
 
       <TextBlock Text="{Binding ListeningError}" Style="{StaticResource Caption}" Margin="0,12,0,0" TextWrapping="Wrap"
                  Foreground="{DynamicResource SystemFillColorCautionBrush}" Visibility="{Binding ListeningError, Converter={StaticResource NullToVisibility}}" />
@@ -194,6 +203,10 @@
                       <ColumnDefinition Width="3*" />
                       <ColumnDefinition Width="180" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBlock Text="{Binding PortText}" Style="{StaticResource Mono}" VerticalAlignment="Center" FontWeight="SemiBold" />
                     <TextBlock Grid.Column="1" Text="{Binding Protocol}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding ProgramToolTip}">
@@ -203,7 +216,7 @@
                         <Run Text="{Binding AddressText, Mode=OneWay, StringFormat='· {0}'}" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                       </TextBlock>
                     </StackPanel>
-                    <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding ExposureToolTip}">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -218,11 +231,27 @@
                               Visibility="{Binding CanClose, Converter={StaticResource BoolToVisibility}}" />
                       <Button Content="Manage…" Command="{Binding ManageCommand}" ToolTip="Choose who may connect to this port" />
                     </StackPanel>
+                    <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,2">
+                      <TextBlock.Inlines>
+                        <InlineUIContainer BaselineAlignment="Center">
+                          <StackPanel Orientation="Horizontal" Margin="0,0,6,0" Visibility="{Binding CanClose, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="{Binding AdviceLevel, Converter={StaticResource PortAdviceGlyph}}" Style="{StaticResource Glyph}" FontSize="12"
+                                       Foreground="{Binding AdviceLevel, Converter={StaticResource PortAdviceBrush}}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding AdviceTitle}" Style="{StaticResource Caption}" FontWeight="SemiBold"
+                                       Foreground="{Binding AdviceLevel, Converter={StaticResource PortAdviceBrush}}" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </InlineUIContainer>
+                        <Run Text="{Binding AdviceText, Mode=OneWay}" />
+                        <Run Text="{Binding ConnectedText, Mode=OneWay}" FontWeight="SemiBold" />
+                      </TextBlock.Inlines>
+                    </TextBlock>
                   </Grid>
                 </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <TextBlock Text="No ports to show. Choose another entry in the Show list." Style="{StaticResource Caption}" Margin="16,8,16,12"
+                     Visibility="{Binding IsListeningFilterEmpty, Converter={StaticResource BoolToVisibility}}" />
           <TextBlock Text="Checking which ports are in use…" Style="{StaticResource Caption}" Margin="16,8,16,12"
                      Visibility="{Binding IsScanning, Converter={StaticResource BoolToVisibility}}" />
         </StackPanel>

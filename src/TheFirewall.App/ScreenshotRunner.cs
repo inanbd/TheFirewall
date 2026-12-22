@@ -69,6 +69,13 @@ internal static class ScreenshotRunner
                 if (page.Key == "ports" && FindScrollViewer(window.Content as DependencyObject) is { } scroller)
                 {
                     // The listening ports are further down the page.
+                    if (FindText(window.Content as DependencyObject, "Listening on this computer") is { } listening)
+                    {
+                        scroller.ScrollToVerticalOffset(scroller.VerticalOffset + listening.TranslatePoint(new Point(0, 0), scroller).Y - 12);
+                        await SettleAsync();
+                        Save(window, Path.Combine(outputDirectory, $"{index++:00}-{page.Key}-reach.png"));
+                    }
+
                     scroller.ScrollToEnd();
                     await SettleAsync();
                     Save(window, Path.Combine(outputDirectory, $"{index++:00}-{page.Key}-listening.png"));
@@ -151,6 +158,8 @@ internal static class ScreenshotRunner
                     new Core.Configuration.IpGroup { Id = "g-admins", Name = "Admins at home" },
                     new Core.Configuration.IpGroup { Id = "g-partners", Name = "EU partners" },
                 ])),
+                ("dialog-port-manage", new PortsViewModel(services).CreateManageDialog(
+                    (await services.Client.GetListeningPortsAsync()).Ports.First(p => p.Exposure == Core.Ports.PortExposure.OpenToSome && p.AllowedAddresses.Length > 0))),
                 ("dialog-address", new Views.Dialogs.AddressDialog(whitelist: true)),
                 ("dialog-access-person", new Views.Dialogs.AccessPersonWindow(["Alex", "Sam (IT support)"])),
                 ("dialog-security-fix", new Views.Dialogs.SecurityFixWindow(
