@@ -64,16 +64,49 @@ internal sealed class SqlServerInspector(ILogger<SqlServerInspector> logger) : I
         // Only names of installed instances get here, never arbitrary service names.
         var name = Find().Select(i => i.Name).FirstOrDefault(n => n.Equals(instance, StringComparison.OrdinalIgnoreCase)) ??
                    throw new InvalidOperationException($"SQL Server instance {instance} was not found on this computer.");
-        using var service = new ServiceController(SqlServerInstance.ServiceNameOf(name));
+        var serviceName = SqlServerInstance.ServiceNameOf(name);
+        using var service = new ServiceController(serviceName);
         var dependents = service.DependentServices.Where(d => d.Status != ServiceControllerStatus.Stopped).Select(d => d.ServiceName).ToList();
         logger.LogInformation("Restarting SQL Server instance {Instance}", name);
         if (service.Status != ServiceControllerStatus.Stopped)
         {
             service.Stop(stopDependentServices: true);
-            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(60));
+            try
+            {
+                service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(60));
+            }
+            catch (System.ServiceProcess.TimeoutException)
+            {
+                // A busy server can take minutes to stop. It must never stay stopped because nobody waited for it.
+                logger.LogWarning("SQL Server instance {Instance} is still stopping; it is started again as soon as it has stopped", name);
+                _ = Task.Run(() => StartWhenStopped(serviceName, dependents));
+                throw new InvalidOperationException("it is still stopping. TheFirewall starts it again as soon as it has stopped.");
+            }
         }
 
         service.Start();
+        StartDependents(dependents);
+        service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(45));
+    }
+
+    private void StartWhenStopped(string serviceName, IReadOnlyList<string> dependents)
+    {
+        try
+        {
+            using var service = new ServiceController(serviceName);
+            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromMinutes(30));
+            service.Start();
+            StartDependents(dependents);
+            logger.LogInformation("{Service} was started again", serviceName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{Service} could not be started again after stopping it", serviceName);
+        }
+    }
+
+    private void StartDependents(IReadOnlyList<string> dependents)
+    {
         foreach (var dependentName in dependents)
         {
             try
@@ -89,8 +122,6 @@ internal sealed class SqlServerInspector(ILogger<SqlServerInspector> logger) : I
                 logger.LogWarning(ex, "{Service} could not be started again after restarting SQL Server", dependentName);
             }
         }
-
-        service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(45));
     }
 
     /// <summary>Installed instances: name, registry view and the key that holds "AuditLevel".</summary>

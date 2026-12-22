@@ -848,7 +848,7 @@ public sealed class FirewallCoordinator : IAsyncDisposable
         {
             logger.LogWarning(ex, "Unable to change login auditing of SQL Server instance {Instance}", request.Instance);
             throw new IpcException(request.Restart
-                ? $"SQL Server ({request.Instance}) could not be restarted: {ex.Message} Check that it is running in the Windows Services app."
+                ? $"SQL Server ({request.Instance}) was not restarted: {ex.Message} Check that it is running in the Windows Services app."
                 : $"SQL Server ({request.Instance}) could not be changed: {ex.Message}");
         }
 
