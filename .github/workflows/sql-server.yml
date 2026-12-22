@@ -1,0 +1,128 @@
+name: SQL Server
+
+# Checks SQL Server login detection against a real SQL Server Express.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ '.github/workflows/sql-server.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  probe-sql:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install SQL Server Express
+        shell: pwsh
+        run: |
+          choco install sql-server-express -y --no-progress | Select-Object -Last 15
+          Get-Service *SQL* | Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
+
+      - name: Dump real login events
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server'
+          Get-ItemProperty "$root\Instance Names\SQL" | Format-List | Out-String | Write-Host
+          $id = (Get-ItemProperty "$root\Instance Names\SQL").SQLEXPRESS
+          $key = "$root\$id\MSSQLServer"
+          Get-ItemProperty $key | Format-List | Out-String | Write-Host
+          Write-Host "AuditLevel after a fresh install: '$((Get-ItemProperty $key).AuditLevel)'"
+
+          function Connect-Sql([string]$cs) {
+            $c = New-Object System.Data.SqlClient.SqlConnection ($cs + ';Pooling=false;Connect Timeout=10')
+            try { $c.Open(); Write-Host "  opened: $cs"; return $c } catch { Write-Host "  failed: $cs -> $($_.Exception.InnerException.Message)"; return $null }
+          }
+          function Invoke-Sql([string]$sql) {
+            $c = Connect-Sql 'Server=(local)\SQLEXPRESS;Integrated Security=true'
+            $k = $c.CreateCommand(); $k.CommandText = $sql; $k.ExecuteNonQuery() | Out-Null; $c.Close()
+          }
+          function Show-Events([datetime]$since, [string]$label) {
+            Start-Sleep -Seconds 3
+            Write-Host "==== $label"
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -like 'MSSQL*' -and $_.Id -in 17806, 18450, 18451, 18452, 18453, 18454, 18455, 18456, 18470, 18486, 18487, 18488 } |
+              Sort-Object RecordId | ForEach-Object { Write-Host $_.ToXml(); Write-Host '' }
+          }
+
+          # Mixed mode, TCP on port 14333, named pipes on.
+          Invoke-Sql "CREATE LOGIN tfsql WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; CREATE LOGIN tfoff WITH PASSWORD = 'Tf-Pass-2026!x', CHECK_POLICY = OFF; ALTER LOGIN tfoff DISABLE;"
+          Set-ItemProperty $key LoginMode 2
+          $net = "$key\SuperSocketNetLib"
+          Set-ItemProperty "$net\Tcp" Enabled 1
+          Set-ItemProperty "$net\Tcp\IPAll" TcpPort '14333'
+          Set-ItemProperty "$net\Tcp\IPAll" TcpDynamicPorts ''
+          Set-ItemProperty "$net\Np" Enabled 1
+          Restart-Service 'MSSQL$SQLEXPRESS' -Force
+          Start-Sleep -Seconds 5
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+          $all = @(
+            'Server=(local)\SQLEXPRESS;Integrated Security=true',
+            "Server=tcp:$ip,14333;Integrated Security=true",
+            'Server=tcp:127.0.0.1,14333;User ID=tfsql;Password=Tf-Pass-2026!x',
+            'Server=np:\\.\pipe\MSSQL$SQLEXPRESS\sql\query;User ID=tfsql;Password=Tf-Pass-2026!x',
+            'Server=(local)\SQLEXPRESS;User ID=sa;Password=wrong',
+            "Server=tcp:$ip,14333;User ID=sa;Password=wrong",
+            "Server=tcp:$ip,14333;User ID=nosuchlogin;Password=wrong",
+            "Server=tcp:$ip,14333;User ID=tfoff;Password=Tf-Pass-2026!x",
+            "Server=tcp:$ip,14333;Database=nosuchdb;User ID=tfsql;Password=Tf-Pass-2026!x",
+            'Server=np:\\.\pipe\MSSQL$SQLEXPRESS\sql\query;User ID=sa;Password=wrong'
+          )
+          $t = Get-Date
+          foreach ($cs in $all) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
+          Show-Events $t 'Default auditing'
+
+          Set-ItemProperty $key AuditLevel 3
+          $t = Get-Date
+          foreach ($cs in $all[0..2]) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
+          Show-Events $t 'AuditLevel 3, SQL Server not restarted'
+
+          Restart-Service 'MSSQL$SQLEXPRESS' -Force
+          Start-Sleep -Seconds 5
+          $t = Get-Date
+          foreach ($cs in $all) { $c = Connect-Sql $cs; if ($c) { $c.Close() } }
+          Show-Events $t 'AuditLevel 3, restarted'
+          Get-CimInstance Win32_Service -Filter "Name LIKE 'MSSQL%' OR Name LIKE 'SQLAgent%'" | Format-Table Name, ProcessId, StartMode, StartName -AutoSize | Out-String | Write-Host
+
+  probe-tray:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Sessions, taskbar and starting a sign-in task from a service account
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          query user 2>&1 | Out-String | Write-Host
+          query session 2>&1 | Out-String | Write-Host
+          "my session: $((Get-Process -Id $PID).SessionId), user $(whoami)"
+          Get-Process explorer -ErrorAction SilentlyContinue | Format-Table Id, SessionId | Out-String | Write-Host
+          "NotifyIconSettings: $(Test-Path 'HKCU:\Control Panel\NotifyIconSettings')"
+          Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath | Out-String | Write-Host }
+
+          $xml = @'
+          <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+            <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+            <Principals><Principal id="Users"><GroupId>S-1-5-32-544</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+            <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+            <Actions Context="Users"><Exec><Command>C:\Windows\System32\charmap.exe</Command></Exec></Actions>
+          </Task>
+          '@
+          Register-ScheduledTask -TaskName 'tfprobe' -Xml $xml | Out-Null
+          $session = (Get-Process -Id $PID).SessionId
+          Set-Content C:\probe.ps1 @"
+          `$s = New-Object -ComObject Schedule.Service; `$s.Connect(); `$t = `$s.GetFolder('\').GetTask('tfprobe')
+          whoami | Out-File C:\probe.txt
+          foreach (`$sid in $session, 1) { try { `$r = `$t.RunEx(`$null, 4, `$sid, `$null); "RunEx `$sid ok" | Out-File C:\probe.txt -Append } catch { "RunEx `$sid failed: `$_" | Out-File C:\probe.txt -Append } }
+          Start-Sleep 3
+          Get-Process charmap -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Out-File C:\probe.txt -Append
+          "@
+          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\probe.ps1'
+          Register-ScheduledTask -TaskName 'tfprobesys' -Action $action -User 'SYSTEM' -RunLevel Highest | Out-Null
+          Start-ScheduledTask tfprobesys
+          Start-Sleep -Seconds 12
+          Get-Content C:\probe.txt | Write-Host
+          (Get-ScheduledTaskInfo tfprobe) | Format-List | Out-String | Write-Host
+          Get-CimInstance Win32_Process -Filter "Name='charmap.exe'" | ForEach-Object { "charmap $($_.ProcessId) session $($_.SessionId) owner $((Invoke-CimMethod $_ -MethodName GetOwner).User)" }
