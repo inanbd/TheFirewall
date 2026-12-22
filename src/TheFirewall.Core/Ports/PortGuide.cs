@@ -20,7 +20,16 @@ public enum PortAdviceLevel
 /// <param name="Level">Whether it can be closed without side effects.</param>
 /// <param name="About">What the port is for, in one sentence.</param>
 /// <param name="IfClosed">What changes when it is closed.</param>
-public sealed record PortAdvice(PortAdviceLevel Level, string About, string IfClosed);
+public sealed record PortAdvice(PortAdviceLevel Level, string About, string IfClosed)
+{
+    /// <summary>Product names that keep their capital in the middle of a sentence.</summary>
+    private static readonly string[] Names = ["Remote Desktop", "Windows", "L2TP"];
+
+    /// <summary><see cref="IfClosed"/> as the rest of a sentence, for example after "If you close it:".</summary>
+    public string IfClosedInSentence => IfClosed.Length == 0 || Names.Any(n => IfClosed.StartsWith(n, StringComparison.Ordinal))
+        ? IfClosed
+        : char.ToLowerInvariant(IfClosed[0]) + IfClosed[1..];
+}
 
 /// <summary>
 /// Knows what common Windows and server ports are for and what closing them does. Works from the program and services

@@ -192,7 +192,7 @@ public sealed partial class ListeningPortItem(ListeningPort port, PortAdvice adv
         _ => "Check first",
     };
 
-    public string AdviceText => CanClose ? $"{Advice.About} If you close it: {char.ToLower(Advice.IfClosed[0], CultureInfo.InvariantCulture)}{Advice.IfClosed[1..]}" : Advice.About;
+    public string AdviceText => CanClose ? $"{Advice.About} If you close it: {Advice.IfClosedInSentence}" : Advice.About;
 
     /// <summary>From most to least reachable, for sorting.</summary>
     public int ExposureRank => Port.Exposure switch

@@ -291,15 +291,15 @@
     blocks the whole country; the grid's DataContext must have a BlockCountryCommand that accepts the row item.
   -->
   <DataTemplate x:Key="CountryCell">
-    <Grid Background="Transparent" ToolTip="{Binding Country, Converter={StaticResource CountryName}}">
+    <Grid Background="Transparent">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <ctl:CountryFlag Code="{Binding Country}" />
-      <TextBlock Grid.Column="1" Text="{Binding Country, Converter={StaticResource CountryName}}" Margin="8,0,0,0" VerticalAlignment="Center"
-                 TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+      <ctl:CountryFlag x:Name="Flag" Code="{Binding Country}" />
+      <TextBlock x:Name="CountryText" Grid.Column="1" Text="{Binding Country, Converter={StaticResource CountryName}}" Margin="8,0,0,0" VerticalAlignment="Center"
+                 ToolTip="{Binding Country, Converter={StaticResource CountryName}}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
       <Button x:Name="BlockButton" Grid.Column="2" Style="{StaticResource CellActionButton}" Visibility="Collapsed"
               Command="{Binding DataContext.BlockCountryCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}" CommandParameter="{Binding}"
               ToolTip="{Binding Country, Converter={StaticResource CountryName}, ConverterParameter='Block every address from {0}'}"
@@ -319,6 +319,11 @@
       </DataTrigger>
       <DataTrigger Binding="{Binding Country}" Value="">
         <Setter TargetName="BlockButton" Property="Visibility" Value="Collapsed" />
+      </DataTrigger>
+      <!-- A sign-in from this computer itself, or an event that is not about an address, has no location. -->
+      <DataTrigger Binding="{Binding IPAddress}" Value="{x:Null}">
+        <Setter TargetName="Flag" Property="Visibility" Value="Collapsed" />
+        <Setter TargetName="CountryText" Property="Visibility" Value="Collapsed" />
       </DataTrigger>
     </DataTemplate.Triggers>
   </DataTemplate>

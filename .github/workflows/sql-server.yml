@@ -120,10 +120,15 @@ jobs:
             Wait-Activity 'a login over a named pipe' 'SuccessfulLogin .*user=tfsql .*named pipe'
             if (Get-Activity | Where-Object { $_ -match 'SuccessfulLogin' -and $_ -match 'NT SERVICE' }) { throw "A Windows service's own connection was shown." }
 
-            & $svc uninstall
+            Write-Host 'All SQL Server logins were shown.'
           }
           finally {
-            Get-Activity | ForEach-Object { Write-Host "   $_" }
+            # Asked before the service is gone: the exit code of the last program is the result of this step.
+            if (Get-Service TheFirewall -ErrorAction SilentlyContinue) {
+              Get-Activity | ForEach-Object { Write-Host "   $_" }
+              & $svc uninstall
+              if ($LASTEXITCODE -ne 0) { Write-Host "uninstall failed ($LASTEXITCODE)" }
+            }
             Get-ChildItem (Join-Path $env:ProgramData 'TheFirewall\logs') -Filter 'service-*.log' -ErrorAction SilentlyContinue |
               ForEach-Object { Write-Host "---- $($_.Name)"; Get-Content $_.FullName -Tail 60 }
           }

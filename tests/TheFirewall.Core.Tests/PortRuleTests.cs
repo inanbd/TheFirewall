@@ -568,6 +568,14 @@ public class PortSuggestionTests
         Assert.EndsWith(".", advice.IfClosed, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Remote Desktop keeps working.", "Remote Desktop keeps working.")]
+    [InlineData("L2TP and IKEv2 stop.", "L2TP and IKEv2 stop.")]
+    [InlineData("Windows Update keeps working.", "Windows Update keeps working.")]
+    [InlineData("Nothing: it keeps working.", "nothing: it keeps working.")]
+    public void Advice_reads_well_in_the_middle_of_a_sentence(string ifClosed, string expected) =>
+        Assert.Equal(expected, new Ports.PortAdvice(Ports.PortAdviceLevel.SafeToClose, "About.", ifClosed).IfClosedInSentence);
+
     [Fact]
     public void Advice_looks_at_the_rest_of_the_computer_and_at_who_is_connected()
     {
